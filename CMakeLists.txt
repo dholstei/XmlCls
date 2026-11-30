@@ -156,7 +156,19 @@ if(BUILD_TESTING)
     add_executable(XmlClsTest test.cpp)
     target_link_libraries(XmlClsTest PRIVATE XmlCls)
     set_target_properties(XmlClsTest PROPERTIES OUTPUT_NAME test)
-    add_test(NAME XmlCls.tests COMMAND XmlClsTest)
+    add_test(NAME XmlCls.tests COMMAND XmlClsTest
+             WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+
+    if(WIN32)
+        # test.cpp writes to /tmp/..., which Windows resolves to <current drive>:\tmp.
+        # Create it on the drive the test runs from, before the test runs.
+        cmake_path(GET CMAKE_CURRENT_BINARY_DIR ROOT_NAME test_drive)
+        add_test(NAME XmlCls.tmpdir
+                 COMMAND "${CMAKE_COMMAND}" -E make_directory "${test_drive}/tmp"
+                 WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+        set_tests_properties(XmlCls.tmpdir PROPERTIES FIXTURES_SETUP xmlcls_tmp)
+        set_tests_properties(XmlCls.tests  PROPERTIES FIXTURES_REQUIRED xmlcls_tmp)
+    endif()
 endif()
 
 # Stage the libxml2 DLL alongside XmlClsLib.dll and test.exe.
