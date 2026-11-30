@@ -1,0 +1,174 @@
+# XmlCls - C++ wrapper and C adapter for libxml2
+cmake_minimum_required(VERSION 3.21)
+
+# ThinkieWinPro keeps XmlCls, vcpkg, libxml2, and cpp-base64 under the same repos directory.
+# vcpkg reads its toolchain and triplet settings during the first project() call.
+if(CMAKE_HOST_WIN32)
+    if(NOT CMAKE_TOOLCHAIN_FILE AND "$ENV{CMAKE_TOOLCHAIN_FILE}" STREQUAL "")
+        get_filename_component(CMAKE_TOOLCHAIN_FILE
+            "${CMAKE_CURRENT_SOURCE_DIR}/../vcpkg/scripts/buildsystems/vcpkg.cmake" ABSOLUTE)
+    endif()
+    if(NOT VCPKG_TARGET_TRIPLET)
+        set(VCPKG_TARGET_TRIPLET "x64-windows-static-md")
+    endif()
+endif()
+
+project(XmlCls LANGUAGES C CXX)
+
+set(LIBXML2_BUILD_DIR "" CACHE PATH "Existing MSVC/Ninja libxml2 build directory")
+if(WIN32 AND "${LIBXML2_BUILD_DIR}" STREQUAL "")
+    set(LIBXML2_BUILD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../libxml2/build-ninja-x64")
+endif()
+if(LIBXML2_BUILD_DIR)
+    cmake_path(ABSOLUTE_PATH LIBXML2_BUILD_DIR BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE)
+    if(NOT EXISTS "${LIBXML2_BUILD_DIR}/CMakeCache.txt")
+        message(FATAL_ERROR "No CMakeCache.txt in LIBXML2_BUILD_DIR: ${LIBXML2_BUILD_DIR}")
+    endif()
+    load_cache("${LIBXML2_BUILD_DIR}" READ_WITH_PREFIX xml_
+        CMAKE_HOME_DIRECTORY CMAKE_BUILD_TYPE BUILD_SHARED_LIBS
+        LIBXML2_WITH_ICONV LIBXML2_WITH_ICU LIBXML2_WITH_ZLIB LIBXML2_WITH_THREADS)
+    if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE AND xml_CMAKE_BUILD_TYPE)
+        set(CMAKE_BUILD_TYPE "${xml_CMAKE_BUILD_TYPE}" CACHE STRING "Build configuration" FORCE)
+    endif()
+    set(xml_include "${xml_CMAKE_HOME_DIRECTORY}/include")
+    if(NOT EXISTS "${xml_include}/libxml/parser.h" OR
+       NOT EXISTS "${LIBXML2_BUILD_DIR}/libxml/xmlversion.h")
+        message(FATAL_ERROR "Cannot find libxml2's source or generated headers. Check LIBXML2_BUILD_DIR and its original checkout.")
+    endif()
+
+    # Upstream MSVC adds d for Debug DLLs and s/sd for static libraries.
+    string(TOUPPER "${xml_CMAKE_BUILD_TYPE}" xml_config)
+    set(xml_suffix "")
+    if(NOT xml_BUILD_SHARED_LIBS AND xml_config MATCHES "^(DEBUG|RELEASE|RELWITHDEBINFO|MINSIZEREL)$")
+        set(xml_suffix "s")
+    endif()
+    if(xml_config STREQUAL "DEBUG")
+        string(APPEND xml_suffix "d")
+    endif()
+    set(xml_stem "${LIBXML2_BUILD_DIR}/libxml2${xml_suffix}")
+    if(NOT EXISTS "${xml_stem}.lib")
+        message(FATAL_ERROR "Expected MSVC link library ${xml_stem}.lib. Check the libxml2 build directory and configuration.")
+    endif()
+    if(xml_BUILD_SHARED_LIBS)
+        if(NOT EXISTS "${xml_stem}.dll")
+            message(FATAL_ERROR "Expected libxml2 runtime ${xml_stem}.dll beside its import library.")
+        endif()
+        add_library(LibXml2::LibXml2 SHARED IMPORTED)
+        set_target_properties(LibXml2::LibXml2 PROPERTIES
+            IMPORTED_IMPLIB "${xml_stem}.lib" IMPORTED_LOCATION "${xml_stem}.dll")
+    else()
+        add_library(LibXml2::LibXml2 STATIC IMPORTED)
+        set_target_properties(LibXml2::LibXml2 PROPERTIES IMPORTED_LOCATION "${xml_stem}.lib")
+        target_compile_definitions(LibXml2::LibXml2 INTERFACE LIBXML_STATIC)
+        target_link_libraries(LibXml2::LibXml2 INTERFACE bcrypt)
+        if(xml_LIBXML2_WITH_ICONV)
+            find_package(Iconv REQUIRED)
+            target_link_libraries(LibXml2::LibXml2 INTERFACE Iconv::Iconv)
+        endif()
+        if(xml_LIBXML2_WITH_ICU)
+            find_package(ICU REQUIRED COMPONENTS uc)
+            target_link_libraries(LibXml2::LibXml2 INTERFACE ICU::uc)
+        endif()
+        if(xml_LIBXML2_WITH_ZLIB)
+            find_package(ZLIB REQUIRED)
+            target_link_libraries(LibXml2::LibXml2 INTERFACE ZLIB::ZLIB)
+        endif()
+        if(xml_LIBXML2_WITH_THREADS)
+            find_package(Threads REQUIRED)
+            target_link_libraries(LibXml2::LibXml2 INTERFACE Threads::Threads)
+        endif()
+    endif()
+    target_include_directories(LibXml2::LibXml2 INTERFACE "${LIBXML2_BUILD_DIR}" "${xml_include}")
+    message(STATUS "Using libxml2 from ${xml_stem}.lib")
+else()
+    find_package(LibXml2 CONFIG QUIET)
+    if(NOT TARGET LibXml2::LibXml2)
+        find_package(LibXml2 MODULE REQUIRED)
+    endif()
+endif()
+find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+
+set(CPP_BASE64_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../cpp-base64" CACHE PATH
+    "Checkout containing cpp-base64's base64.cpp and base64.h")
+if(NOT EXISTS "${CPP_BASE64_DIR}")
+    find_package(Git REQUIRED)
+    message(STATUS "Cloning cpp-base64 into ${CPP_BASE64_DIR}")
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" clone https://github.com/ReneNyffenegger/cpp-base64.git "${CPP_BASE64_DIR}"
+        RESULT_VARIABLE clone_result)
+    if(NOT clone_result STREQUAL "0")
+        message(FATAL_ERROR "git clone of cpp-base64 failed (result: ${clone_result}). See Git output above.")
+    endif()
+endif()
+if(NOT EXISTS "${CPP_BASE64_DIR}/base64.cpp" OR NOT EXISTS "${CPP_BASE64_DIR}/base64.h")
+    message(FATAL_ERROR "Expected base64.cpp and base64.h in ${CPP_BASE64_DIR}. Set CPP_BASE64_DIR to the correct checkout.")
+endif()
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/lib")
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/lib")
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
+
+if(MSVC)
+    add_compile_options(/utf-8)
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    add_compile_options(-fpermissive -Wno-write-strings)
+endif()
+
+option(SANITIZE "Enable address and undefined-behavior sanitizers (GCC/Clang)" OFF)
+if(SANITIZE)
+    if(MSVC OR NOT CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+        message(FATAL_ERROR "SANITIZE requires GCC or Clang with -fsanitize support.")
+    endif()
+    add_compile_options(-g -O0 -fsanitize=address,undefined -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+# Reuse the core and base64 object files in both standalone static archives
+# and in the shared adapter. Consumers of the archives still link Crypto and libxml2.
+add_library(XmlClsObjects OBJECT XmlCls.cpp Error.cpp "${CPP_BASE64_DIR}/base64.cpp")
+target_include_directories(XmlClsObjects PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${CPP_BASE64_DIR}")
+target_link_libraries(XmlClsObjects PUBLIC LibXml2::LibXml2 OpenSSL::Crypto)
+target_compile_features(XmlClsObjects PUBLIC cxx_std_17)
+
+add_library(XmlCls STATIC)
+target_link_libraries(XmlCls PUBLIC XmlClsObjects)
+
+add_library(XmlClsLib SHARED XmlClsLib.cpp)
+target_link_libraries(XmlClsLib PRIVATE XmlClsObjects)
+set_target_properties(XmlClsLib PROPERTIES PREFIX "" WINDOWS_EXPORT_ALL_SYMBOLS ON)
+
+add_library(XmlClsLib_static STATIC XmlClsLib.cpp)
+target_link_libraries(XmlClsLib_static PUBLIC XmlClsObjects)
+if(NOT WIN32)
+    # Match the Makefile's XmlCls.a alias and the Docker build's XmlClsLib.a.
+    set_target_properties(XmlClsLib_static PROPERTIES PREFIX "" OUTPUT_NAME XmlClsLib)
+    add_custom_command(TARGET XmlCls POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E create_symlink "$<TARGET_FILE_NAME:XmlCls>"
+                "$<TARGET_FILE_DIR:XmlCls>/XmlCls.a"
+        VERBATIM)
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(XmlClsTest test.cpp)
+    target_link_libraries(XmlClsTest PRIVATE XmlCls)
+    set_target_properties(XmlClsTest PROPERTIES OUTPUT_NAME test)
+    add_test(NAME XmlCls.tests COMMAND XmlClsTest)
+endif()
+
+# Stage the libxml2 DLL alongside XmlClsLib.dll and test.exe.
+get_target_property(libxml2_type LibXml2::LibXml2 TYPE)
+if(WIN32 AND libxml2_type STREQUAL "SHARED_LIBRARY")
+    add_custom_target(XmlClsRuntime
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:XmlClsLib>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:LibXml2::LibXml2>"
+                "$<TARGET_FILE_DIR:XmlClsLib>"
+        VERBATIM)
+    add_dependencies(XmlClsLib XmlClsRuntime)
+    if(TARGET XmlClsTest)
+        add_dependencies(XmlClsTest XmlClsRuntime)
+    endif()
+endif()

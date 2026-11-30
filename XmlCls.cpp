@@ -7,8 +7,16 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <io.h>
+#else
 #include <sys/file.h>
 #include <unistd.h>
+#endif
 
 /**
  * @brief Convert the current libxml2 global/thread error into XmlCls error state.
@@ -47,14 +55,85 @@ Error SetXmlError(const std::string& context) {
 
 namespace {
 
+#ifdef _WIN32
+/** Convert a UTF-8 filename from libxml2 to a Windows filesystem path. */
+std::wstring WindowsPath(const char* path)
+{
+    int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, nullptr, 0);
+    if (count == 0) return {};
+    std::wstring wide(count, L'\0');
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide.data(), count)) return {};
+    wide.pop_back();
+    return wide;
+}
+
+using LockHandle = HANDLE;
+const LockHandle InvalidLock = INVALID_HANDLE_VALUE;
+constexpr char PathSeparators[] = "/\\";
+
+bool HasDrivePrefix(const std::string& path) { return path.size() >= 2 && path[1] == ':'; }
+
+LockHandle OpenLockFile(const std::string& name)
+{
+    return CreateFileW(WindowsPath(name.c_str()).c_str(), GENERIC_READ | GENERIC_WRITE,
+                       FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+}
+
+bool LockExclusive(LockHandle handle)
+{
+    // All writers wait on byte zero of the persistent sidecar.
+    OVERLAPPED offset{};
+    return LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &offset) != 0;
+}
+
+void UnlockFileHandle(LockHandle handle)
+{
+    OVERLAPPED offset{};
+    UnlockFileEx(handle, 0, 1, 0, &offset);
+}
+
+#define CLOSE_LOCK(handle)       CloseHandle(handle)
+#define PATH_EXISTS(path)        (_waccess(WindowsPath(path).c_str(), 0) == 0)
+#define OPEN_FOR_SYNC(path)      _wopen(WindowsPath(path).c_str(), _O_WRONLY | _O_BINARY)
+#define SYNC_FD(fd)              _commit(fd)
+#define CLOSE_FD(fd)             _close(fd)
+#define SYNC_STREAM(stream)      SYNC_FD(_fileno(stream))
+#define OPEN_BINARY_WRITE(path)  _wfopen(WindowsPath(path).c_str(), L"wb")
+#define REPLACE_FILE(src, dst)   \
+    (MoveFileExW(WindowsPath(src).c_str(), WindowsPath(dst).c_str(), MOVEFILE_REPLACE_EXISTING) != 0)
+#define REMOVE_FILE(path)        _wremove(WindowsPath(path).c_str())
+
+#else
+using LockHandle = int;
+constexpr LockHandle InvalidLock = -1;
+constexpr char PathSeparators[] = "/";
+
+bool HasDrivePrefix(const std::string&) { return false; }
+
+LockHandle OpenLockFile(const std::string& name) { return open(name.c_str(), O_CREAT | O_RDWR, 0666); }
+bool LockExclusive(LockHandle handle) { return flock(handle, LOCK_EX) == 0; }
+void UnlockFileHandle(LockHandle handle) { flock(handle, LOCK_UN); }
+
+#define CLOSE_LOCK(handle)       close(handle)
+#define PATH_EXISTS(path)        (access((path), F_OK) == 0)
+#define OPEN_FOR_SYNC(path)      open((path), O_RDONLY)
+#define SYNC_FD(fd)              fsync(fd)
+#define CLOSE_FD(fd)             close(fd)
+#define SYNC_STREAM(stream)      SYNC_FD(fileno(stream))
+#define OPEN_BINARY_WRITE(path)  std::fopen((path), "wb")
+#define REPLACE_FILE(src, dst)   (std::rename((src), (dst)) == 0)
+#define REMOVE_FILE(path)        std::remove(path)
+#endif
+
 std::string JournalPath(const XmlDoc& source, const char* filename)
 {
     std::string path = filename ? filename : "";
-    if (path.empty() || path.front() == '/' || !source.doc || !source.doc->URL)
+    if (path.empty() || path.find_first_of(PathSeparators) == 0 || HasDrivePrefix(path) ||
+        !source.doc || !source.doc->URL)
         return path;
 
     std::string source_path = (const char*)source.doc->URL;
-    std::size_t slash = source_path.find_last_of('/');
+    std::size_t slash = source_path.find_last_of(PathSeparators);
     return slash == std::string::npos ? path : source_path.substr(0, slash + 1) + path;
 }
 
@@ -65,31 +144,32 @@ public:
 
     explicit FileLock(const char* filename)
     {
-        lockfile = std::string(filename) + ".lock";
-        fd = open(lockfile.c_str(), O_CREAT | O_RDWR, 0666);
-        if (fd < 0) {
+        const std::string lockfile = std::string(filename) + ".lock";
+        handle = OpenLockFile(lockfile);
+        if (handle == InvalidLock) {
             err = Error{lvl::ERR, "Cannot open DOM lock file", lockfile};
             return;
         }
-
-        if (flock(fd, LOCK_EX) != 0) {
+        if (!LockExclusive(handle)) {
             err = Error{lvl::ERR, "Cannot lock DOM", lockfile};
-            close(fd);
-            fd = -1;
+            CLOSE_LOCK(handle);
+            handle = InvalidLock;
         }
     }
 
+    FileLock(const FileLock&) = delete;
+    FileLock& operator=(const FileLock&) = delete;
+
     ~FileLock()
     {
-        if (fd >= 0) {
-            flock(fd, LOCK_UN);
-            close(fd);
+        if (handle != InvalidLock) {
+            UnlockFileHandle(handle);
+            CLOSE_LOCK(handle);
         }
     }
 
 private:
-    int fd = -1;
-    std::string lockfile;
+    LockHandle handle = InvalidLock;
 };
 
 static std::string StateJID(xmlDocPtr doc)
@@ -121,19 +201,19 @@ static std::string FileStateJID(const char* filename, Error& err)
 
 static bool FlushFile(const char* filename, Error& err)
 {
-    int fd = open(filename, O_RDONLY);
+    int fd = OPEN_FOR_SYNC(filename);
     if (fd < 0) {
         err = Error{lvl::ERR, "Cannot open saved XML for flush", filename};
         return false;
     }
 
-    if (fsync(fd) != 0) {
-        close(fd);
+    int sync_rc = SYNC_FD(fd);
+    int close_rc = CLOSE_FD(fd);
+    if (sync_rc != 0 || close_rc != 0) {
         err = Error{lvl::ERR, "Cannot flush saved XML", filename};
         return false;
     }
 
-    close(fd);
     return true;
 }
 
@@ -266,7 +346,7 @@ void XmlDoc::Save(const char* filename) {
          */
         const std::string state = StateJID(doc);
 
-        if (access(filename, F_OK) == 0) {
+        if (PATH_EXISTS(filename)) {
             Error disk_err;
             const std::string disk_state = FileStateJID(filename, disk_err);
             if (disk_err) { err = disk_err; return; }
@@ -1191,24 +1271,24 @@ void XmlJrnl::Archive()
 
     // Back up the existing journal without changing or pruning it first.
     const std::string original = XML();
-    const std::string now = CurrentIsoTimestampUTC();
+    std::string now = CurrentIsoTimestampUTC();
+    std::replace(now.begin(), now.end(), ':', '-');
     std::string name = std::string(path) + ".archive." + now;
-    for (char& ch : name) if (ch == ':') ch = '-';
 
     if (!archiver) archiver = [this](std::string name, std::string xml) {
         std::string temp = name + ".tmp";
-        FILE* f = fopen(temp.c_str(), "wb");
+        FILE* f = OPEN_BINARY_WRITE(temp.c_str());
         if (!f) {
             err = Error{lvl::ERR, "Cannot create journal archive", name};
             return;
         }
         bool ok = fwrite(xml.data(), 1, xml.size(), f) == xml.size();
         if (ok) ok = fflush(f) == 0;
-        if (ok) ok = fsync(fileno(f)) == 0;
+        if (ok) ok = SYNC_STREAM(f) == 0;
         if (fclose(f) != 0) ok = false;
-        if (ok) ok = rename(temp.c_str(), name.c_str()) == 0;
+        if (ok) ok = REPLACE_FILE(temp.c_str(), name.c_str());
         if (!ok) {
-            std::remove(temp.c_str());
+            REMOVE_FILE(temp.c_str());
             err = Error{lvl::ERR, "Cannot store journal archive", name};
         }
     };

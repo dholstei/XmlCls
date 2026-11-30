@@ -17,6 +17,9 @@
 
 #include <stdio.h>
 #include <map>
+#include <ostream>
+#include <string>
+#include <vector>
 #include <libxml/parser.h>
 #include <libxml/tree.h>
 #include <libxml/xpath.h>
@@ -54,16 +57,23 @@ struct XmlElement {
     std::string content;
 };
 
+#ifdef _WIN32
+#define UTC_TIME(seconds, result) (gmtime_s((result), (seconds)) == 0)
+#else
+#define UTC_TIME(seconds, result) (gmtime_r((seconds), (result)) != nullptr)
+#endif
+
 static std::string CurrentIsoTimestampUTC()
 {
     std::time_t now = std::time(nullptr);
     std::tm tm{};
-    gmtime_r(&now, &tm);
+    if (!UTC_TIME(&now, &tm)) return {};
 
     char buffer[32]{};
     std::strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%SZ", &tm);
     return buffer;
 }
+#undef UTC_TIME
 
 /**
  * @class XmlDoc
