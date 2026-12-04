@@ -30,7 +30,8 @@ function run_step() {
 function build_openssl_ios() {
     local VER="${1:-3.3.2}"
     local TARBALL="openssl-${VER}.tar.gz"
-    local URL="https://github.com{VER}/${TARBALL}"
+    local URL
+    printf -v URL 'https://github.com' "$VER" "$TARBALL"
     local SRC_DIR="/tmp/openssl-build"
 
     run_step $LINENO "Create OpenSSL build directory" mkdir -p "$SRC_DIR"
