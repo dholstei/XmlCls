@@ -34,10 +34,13 @@ jobs:
           run_step $LINENO "Prepare public headers" mkdir -p dist/include
           run_step $LINENO "Copy public headers" cp XmlCls.h Error.h dist/include/
 
-          DEV_XMLCLS=$(find build-device -name "libXmlCls.a" | head -n 1)
-          SIM_XMLCLS=$(find build-sim -name "libXmlCls.a" | head -n 1)
-          DEV_LIB=$(find build-device -name "XmlClsLib.a" | head -n 1)
-          SIM_LIB=$(find build-sim -name "XmlClsLib.a" | head -n 1)
+          DEV_XMLCLS=$(find build-device -type f -name "*XmlCls*.a" ! -name "*XmlClsLib*" | head -n 1)
+          SIM_XMLCLS=$(find build-sim -type f -name "*XmlCls*.a" ! -name "*XmlClsLib*" | head -n 1)
+          DEV_LIB=$(find build-device -type f -name "*XmlClsLib*.a" | head -n 1)
+          SIM_LIB=$(find build-sim -type f -name "*XmlClsLib*.a" | head -n 1)
+
+          run_step $LINENO "Verify located archives (${DEV_XMLCLS}, ${SIM_XMLCLS}, ${DEV_LIB}, ${SIM_LIB})" \
+            test -n "$DEV_XMLCLS" -a -n "$SIM_XMLCLS" -a -n "$DEV_LIB" -a -n "$SIM_LIB"
 
           run_step $LINENO "Create XmlCls.xcframework (${DEV_XMLCLS} + ${SIM_XMLCLS})" \
             xcodebuild -create-xcframework \
@@ -54,6 +57,7 @@ jobs:
               -library "$SIM_LIB" \
               -headers dist/include \
               -output dist/XmlClsLib.xcframework
+
 
       - name: Upload Build Log
         if: always()
