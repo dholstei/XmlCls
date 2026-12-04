@@ -34,19 +34,24 @@ jobs:
           run_step $LINENO "Prepare public headers" mkdir -p dist/include
           run_step $LINENO "Copy public headers" cp XmlCls.h Error.h dist/include/
 
-          run_step $LINENO "Create XmlCls.xcframework" \
+          DEV_XMLCLS=$(find build-device -name "libXmlCls.a" | head -n 1)
+          SIM_XMLCLS=$(find build-sim -name "libXmlCls.a" | head -n 1)
+          DEV_LIB=$(find build-device -name "XmlClsLib.a" | head -n 1)
+          SIM_LIB=$(find build-sim -name "XmlClsLib.a" | head -n 1)
+
+          run_step $LINENO "Create XmlCls.xcframework (${DEV_XMLCLS} + ${SIM_XMLCLS})" \
             xcodebuild -create-xcframework \
-              -library build-device/lib/Release-iphoneos/libXmlCls.a \
+              -library "$DEV_XMLCLS" \
               -headers dist/include \
-              -library build-sim/lib/Release-iphonesimulator/libXmlCls.a \
+              -library "$SIM_XMLCLS" \
               -headers dist/include \
               -output dist/XmlCls.xcframework
 
-          run_step $LINENO "Create XmlClsLib.xcframework" \
+          run_step $LINENO "Create XmlClsLib.xcframework (${DEV_LIB} + ${SIM_LIB})" \
             xcodebuild -create-xcframework \
-              -library build-device/lib/Release-iphoneos/XmlClsLib.a \
+              -library "$DEV_LIB" \
               -headers dist/include \
-              -library build-sim/lib/Release-iphonesimulator/XmlClsLib.a \
+              -library "$SIM_LIB" \
               -headers dist/include \
               -output dist/XmlClsLib.xcframework
 
