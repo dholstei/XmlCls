@@ -15,7 +15,7 @@ jobs:
 
       - name: Build OpenSSL for iPadOS (Device & Simulator)
         run: |
-          source .github/scripts/include.sh
+          source .github/workflows/include.sh
           build_openssl_ios "3.3.2"
 
       - name: Configure and Build XmlCls for iPadOS Device
