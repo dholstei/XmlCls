@@ -36,14 +36,15 @@ function run_step() {
         echo "--- SUCCESS: ${DESC} ---" | LOGGER "INFO" "$CALLER_LINE"
         rm -f "$TMP_OUT"
     else
+        echo "--- FAILURE (exit ${RC}): ${DESC} ---" | LOGGER "ERROR" "$CALLER_LINE"
         if [ "$VERBOSE" != "1" ]; then
-            echo "--- OUTPUT (tail 60 lines): ${DESC} ---" | tee -a "$LOG"
+            echo "--- OUTPUT (tail 60 lines): ${DESC} ---" >> "$LOG"
             tail -n 60 "$TMP_OUT" | tee -a "$LOG"
         fi
         rm -f "$TMP_OUT"
-        echo "--- FAILURE (exit ${RC}): ${DESC} ---" | LOGGER "ERROR" "$CALLER_LINE"
         exit "$RC"
     fi
+
 }
 
 
