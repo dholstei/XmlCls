@@ -90,12 +90,17 @@ function build_xmlcls_target() {
     local PLATFORM="$1"     # "iOS" or "iOS Simulator"
     local BUILD_DIR="$2"    # e.g., "build-device" or "build-sim"
     local OPENSSL_DIR="$3"  # e.g., "/tmp/openssl-ios-device"
+    local SDK="iphoneos"
+    if [ "$PLATFORM" = "iOS Simulator" ]; then
+        SDK="iphonesimulator"
+    fi
 
     cd "$GITHUB_WORKSPACE" || exit 1
 
     run_step $LINENO "CMake configure (${PLATFORM})" \
         cmake -S . -B "$BUILD_DIR" -GXcode \
             -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT="$SDK" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
             -DCMAKE_XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY="2" \
             -DCMAKE_FIND_ROOT_PATH="$OPENSSL_DIR" \
@@ -107,6 +112,7 @@ function build_xmlcls_target() {
 
     run_step $LINENO "Xcode build XmlCls & XmlClsLib_static (${PLATFORM})" \
         cmake --build "$BUILD_DIR" --config Release --target XmlCls XmlClsLib_static -- \
-            -destination "generic/platform=${PLATFORM}" CODE_SIGNING_ALLOWED=NO
+            -sdk "$SDK" -destination "generic/platform=${PLATFORM}" CODE_SIGNING_ALLOWED=NO
 }
+
 
