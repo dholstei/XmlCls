@@ -3,7 +3,10 @@
 #   include.sh: Structured logging and build helpers for iPadOS CI
 #
 
+set -o pipefail
+
 if [ -z "$LOG" ]; then export LOG=/tmp/build-ipados.log; fi
+VERBOSE="${VERBOSE:-0}"
 
 function LOGGER() {
     local LEVEL="$1"
@@ -12,21 +15,37 @@ function LOGGER() {
     echo "[${BASH_SOURCE[1]}:${LINE} $(date -u '+%Y-%m-%dT%H:%M:%SZ')] [${LEVEL}] ${LOGMSG}" | tee -a "$LOG"
 }
 
-set -o pipefail
-
-#   Execute a command with explicit line-numbered SUCCESS/FAILURE logging + full output capture
+#   Execute a command with concise START/SUCCESS/FAILURE logging.
+#   Captures output to a temp buffer and dumps it only on FAILURE (or if VERBOSE=1).
 function run_step() {
     local CALLER_LINE="$1"; shift
     local DESC="$1"; shift
+    local TMP_OUT
+    TMP_OUT=$(mktemp)
+
     echo "--- START: ${DESC} ---" | LOGGER "INFO" "$CALLER_LINE"
-    if "$@" 2>&1 | tee -a "$LOG"; then
-        echo "--- SUCCESS: ${DESC} ---" | LOGGER "INFO" "$CALLER_LINE"
-    else
+    if [ "$VERBOSE" = "1" ]; then
+        "$@" 2>&1 | tee -a "$LOG"
         local RC=${PIPESTATUS[0]}
+    else
+        "$@" >"$TMP_OUT" 2>&1
+        local RC=$?
+    fi
+
+    if [ "$RC" -eq 0 ]; then
+        echo "--- SUCCESS: ${DESC} ---" | LOGGER "INFO" "$CALLER_LINE"
+        rm -f "$TMP_OUT"
+    else
+        if [ "$VERBOSE" != "1" ]; then
+            echo "--- OUTPUT (tail 60 lines): ${DESC} ---" | tee -a "$LOG"
+            tail -n 60 "$TMP_OUT" | tee -a "$LOG"
+        fi
+        rm -f "$TMP_OUT"
         echo "--- FAILURE (exit ${RC}): ${DESC} ---" | LOGGER "ERROR" "$CALLER_LINE"
         exit "$RC"
     fi
 }
+
 
 #   Download, verify, and cross-compile OpenSSL static libraries for iOS/iPadOS
 function build_openssl_ios() {
@@ -78,8 +97,11 @@ function build_xmlcls_target() {
             -DCMAKE_SYSTEM_NAME=iOS \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
             -DCMAKE_XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY="2" \
+            -DCMAKE_FIND_ROOT_PATH="$OPENSSL_DIR" \
             -DOPENSSL_ROOT_DIR="$OPENSSL_DIR" \
-            -DOPENSSL_USE_STATIC_LIBS=TRUE \
+            -DOPENSSL_INCLUDE_DIR="${OPENSSL_DIR}/include" \
+            -DOPENSSL_CRYPTO_LIBRARY="${OPENSSL_DIR}/lib/libcrypto.a" \
+            -DOPENSSL_SSL_LIBRARY="${OPENSSL_DIR}/lib/libssl.a" \
             -DBUILD_TESTING=OFF
 
     run_step $LINENO "Xcode build XmlCls & XmlClsLib_static (${PLATFORM})" \
