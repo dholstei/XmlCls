@@ -13,38 +13,73 @@ jobs:
       - name: Checkout XmlCls
         uses: actions/checkout@v4
 
-      - name: Configure CMake for iPadOS (Device & Simulator)
+      - name: Build OpenSSL for iPadOS (Device & Simulator)
         run: |
-          cmake -S . -B build-ipados -GXcode \
+          mkdir -p /tmp/openssl-build && cd /tmp/openssl-build
+          curl -LO https://github.com
+          tar xzf openssl-3.3.2.tar.gz && cd openssl-3.3.2
+
+          # Device (arm64 iphoneos)
+          export CROSS_TOP=$(xcode-select -p)/Platforms/iPhoneOS.platform/Developer
+          export CROSS_SDK=iPhoneOS.sdk
+          ./Configure ios64-cross no-shared no-tests --prefix=/tmp/openssl-ios-device
+          make -j$(sysctl -n hw.ncpu) && make install_sw
+          make clean
+
+          # Simulator (arm64 iphonesimulator)
+          export CROSS_TOP=$(xcode-select -p)/Platforms/iPhoneSimulator.platform/Developer
+          export CROSS_SDK=iPhoneSimulator.sdk
+          ./Configure iossimulator-xcrun no-shared no-tests --prefix=/tmp/openssl-ios-sim
+          make -j$(sysctl -n hw.ncpu) && make install_sw
+
+      - name: Configure and Build for iPadOS Device (arm64)
+        run: |
+          cmake -S . -B build-device -GXcode \
             -DCMAKE_SYSTEM_NAME=iOS \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
             -DCMAKE_XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY="2" \
-            -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+            -DOPENSSL_ROOT_DIR=/tmp/openssl-ios-device \
+            -DBUILD_TESTING=OFF
 
-      - name: Build static library for iPadOS Device (arm64)
+          cmake --build build-device --config Release --target XmlCls XmlClsLib_static -- \
+            -destination "generic/platform=iOS" CODE_SIGNING_ALLOWED=NO
+
+      - name: Configure and Build for iPadOS Simulator
         run: |
-          xcodebuild build \
-            -project build-ipados/*.xcodeproj \
-            -alltargets \
-            -configuration Release \
-            -destination "generic/platform=iOS" \
-            CODE_SIGNING_ALLOWED=NO
+          cmake -S . -B build-sim -GXcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
+            -DCMAKE_XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY="2" \
+            -DOPENSSL_ROOT_DIR=/tmp/openssl-ios-sim \
+            -DBUILD_TESTING=OFF
 
-      - name: Build static library for iPadOS Simulator
+          cmake --build build-sim --config Release --target XmlCls XmlClsLib_static -- \
+            -destination "generic/platform=iOS Simulator" CODE_SIGNING_ALLOWED=NO
+
+      - name: Package XCFrameworks
         run: |
-          xcodebuild build \
-            -project build-ipados/*.xcodeproj \
-            -alltargets \
-            -configuration Release \
-            -destination "generic/platform=iOS Simulator" \
-            CODE_SIGNING_ALLOWED=NO
+          mkdir -p dist/include
+          cp XmlCls.h Error.h dist/include/
 
-      - name: Upload built libraries and headers
+          xcodebuild -create-xcframework \
+            -library build-device/lib/Release-iphoneos/libXmlCls.a \
+            -headers dist/include \
+            -library build-sim/lib/Release-iphonesimulator/libXmlCls.a \
+            -headers dist/include \
+            -output dist/XmlCls.xcframework
+
+          xcodebuild -create-xcframework \
+            -library build-device/lib/Release-iphoneos/XmlClsLib.a \
+            -headers dist/include \
+            -library build-sim/lib/Release-iphonesimulator/XmlClsLib.a \
+            -headers dist/include \
+            -output dist/XmlClsLib.xcframework
+
+      - name: Upload iPadOS XCFrameworks & Static Libs
         uses: actions/upload-artifact@v4
         with:
-          name: XmlCls-iPadOS-artifacts
+          name: XmlCls-iPadOS
           path: |
-            build-ipados/Release-iphoneos/*.a
-            build-ipados/Release-iphonesimulator/*.a
-            XmlCls.h
-            Error.h
+            dist/
+            build-device/lib/Release-iphoneos/*.a
+            build-sim/lib/Release-iphonesimulator/*.a
