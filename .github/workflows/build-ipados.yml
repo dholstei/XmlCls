@@ -15,65 +15,47 @@ jobs:
 
       - name: Build OpenSSL for iPadOS (Device & Simulator)
         run: |
-          mkdir -p /tmp/openssl-build && cd /tmp/openssl-build
-          curl -LO https://github.com
-          tar xzf openssl-3.3.2.tar.gz && cd openssl-3.3.2
+          source .github/scripts/include.sh
+          build_openssl_ios "3.3.2"
 
-          # Device (arm64 iphoneos)
-          export CROSS_TOP=$(xcode-select -p)/Platforms/iPhoneOS.platform/Developer
-          export CROSS_SDK=iPhoneOS.sdk
-          ./Configure ios64-cross no-shared no-tests --prefix=/tmp/openssl-ios-device
-          make -j$(sysctl -n hw.ncpu) && make install_sw
-          make clean
-
-          # Simulator (arm64 iphonesimulator)
-          export CROSS_TOP=$(xcode-select -p)/Platforms/iPhoneSimulator.platform/Developer
-          export CROSS_SDK=iPhoneSimulator.sdk
-          ./Configure iossimulator-xcrun no-shared no-tests --prefix=/tmp/openssl-ios-sim
-          make -j$(sysctl -n hw.ncpu) && make install_sw
-
-      - name: Configure and Build for iPadOS Device (arm64)
+      - name: Configure and Build XmlCls for iPadOS Device
         run: |
-          cmake -S . -B build-device -GXcode \
-            -DCMAKE_SYSTEM_NAME=iOS \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
-            -DCMAKE_XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY="2" \
-            -DOPENSSL_ROOT_DIR=/tmp/openssl-ios-device \
-            -DBUILD_TESTING=OFF
+          source .github/scripts/include.sh
+          build_xmlcls_target "iOS" "build-device" "/tmp/openssl-ios-device"
 
-          cmake --build build-device --config Release --target XmlCls XmlClsLib_static -- \
-            -destination "generic/platform=iOS" CODE_SIGNING_ALLOWED=NO
-
-      - name: Configure and Build for iPadOS Simulator
+      - name: Configure and Build XmlCls for iPadOS Simulator
         run: |
-          cmake -S . -B build-sim -GXcode \
-            -DCMAKE_SYSTEM_NAME=iOS \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
-            -DCMAKE_XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY="2" \
-            -DOPENSSL_ROOT_DIR=/tmp/openssl-ios-sim \
-            -DBUILD_TESTING=OFF
-
-          cmake --build build-sim --config Release --target XmlCls XmlClsLib_static -- \
-            -destination "generic/platform=iOS Simulator" CODE_SIGNING_ALLOWED=NO
+          source .github/scripts/include.sh
+          build_xmlcls_target "iOS Simulator" "build-sim" "/tmp/openssl-ios-sim"
 
       - name: Package XCFrameworks
         run: |
-          mkdir -p dist/include
-          cp XmlCls.h Error.h dist/include/
+          source .github/scripts/include.sh
+          run_step $LINENO "Prepare public headers" mkdir -p dist/include
+          run_step $LINENO "Copy public headers" cp XmlCls.h Error.h dist/include/
 
-          xcodebuild -create-xcframework \
-            -library build-device/lib/Release-iphoneos/libXmlCls.a \
-            -headers dist/include \
-            -library build-sim/lib/Release-iphonesimulator/libXmlCls.a \
-            -headers dist/include \
-            -output dist/XmlCls.xcframework
+          run_step $LINENO "Create XmlCls.xcframework" \
+            xcodebuild -create-xcframework \
+              -library build-device/lib/Release-iphoneos/libXmlCls.a \
+              -headers dist/include \
+              -library build-sim/lib/Release-iphonesimulator/libXmlCls.a \
+              -headers dist/include \
+              -output dist/XmlCls.xcframework
 
-          xcodebuild -create-xcframework \
-            -library build-device/lib/Release-iphoneos/XmlClsLib.a \
-            -headers dist/include \
-            -library build-sim/lib/Release-iphonesimulator/XmlClsLib.a \
-            -headers dist/include \
-            -output dist/XmlClsLib.xcframework
+          run_step $LINENO "Create XmlClsLib.xcframework" \
+            xcodebuild -create-xcframework \
+              -library build-device/lib/Release-iphoneos/XmlClsLib.a \
+              -headers dist/include \
+              -library build-sim/lib/Release-iphonesimulator/XmlClsLib.a \
+              -headers dist/include \
+              -output dist/XmlClsLib.xcframework
+
+      - name: Upload Build Log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-ipados-log
+          path: /tmp/build-ipados.log
 
       - name: Upload iPadOS XCFrameworks & Static Libs
         uses: actions/upload-artifact@v4
