@@ -20,17 +20,17 @@ jobs:
 
       - name: Configure and Build XmlCls for iPadOS Device
         run: |
-          source .github/scripts/include.sh
+          source .github/workflows/include.sh
           build_xmlcls_target "iOS" "build-device" "/tmp/openssl-ios-device"
 
       - name: Configure and Build XmlCls for iPadOS Simulator
         run: |
-          source .github/scripts/include.sh
+          source .github/workflows/include.sh
           build_xmlcls_target "iOS Simulator" "build-sim" "/tmp/openssl-ios-sim"
 
       - name: Package XCFrameworks
         run: |
-          source .github/scripts/include.sh
+          source .github/workflows/include.sh
           run_step $LINENO "Prepare public headers" mkdir -p dist/include
           run_step $LINENO "Copy public headers" cp XmlCls.h Error.h dist/include/
 
