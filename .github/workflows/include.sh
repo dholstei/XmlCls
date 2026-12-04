@@ -12,15 +12,17 @@ function LOGGER() {
     echo "[${BASH_SOURCE[1]}:${LINE} $(date -u '+%Y-%m-%dT%H:%M:%SZ')] [${LEVEL}] ${LOGMSG}" | tee -a "$LOG"
 }
 
-#   Execute a command with explicit line-numbered SUCCESS/FAILURE logging
+set -o pipefail
+
+#   Execute a command with explicit line-numbered SUCCESS/FAILURE logging + full output capture
 function run_step() {
     local CALLER_LINE="$1"; shift
     local DESC="$1"; shift
     echo "--- START: ${DESC} ---" | LOGGER "INFO" "$CALLER_LINE"
-    if "$@"; then
+    if "$@" 2>&1 | tee -a "$LOG"; then
         echo "--- SUCCESS: ${DESC} ---" | LOGGER "INFO" "$CALLER_LINE"
     else
-        local RC=$?
+        local RC=${PIPESTATUS[0]}
         echo "--- FAILURE (exit ${RC}): ${DESC} ---" | LOGGER "ERROR" "$CALLER_LINE"
         exit "$RC"
     fi
@@ -69,15 +71,19 @@ function build_xmlcls_target() {
     local BUILD_DIR="$2"    # e.g., "build-device" or "build-sim"
     local OPENSSL_DIR="$3"  # e.g., "/tmp/openssl-ios-device"
 
+    cd "$GITHUB_WORKSPACE" || exit 1
+
     run_step $LINENO "CMake configure (${PLATFORM})" \
         cmake -S . -B "$BUILD_DIR" -GXcode \
             -DCMAKE_SYSTEM_NAME=iOS \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
             -DCMAKE_XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY="2" \
             -DOPENSSL_ROOT_DIR="$OPENSSL_DIR" \
+            -DOPENSSL_USE_STATIC_LIBS=TRUE \
             -DBUILD_TESTING=OFF
 
     run_step $LINENO "Xcode build XmlCls & XmlClsLib_static (${PLATFORM})" \
         cmake --build "$BUILD_DIR" --config Release --target XmlCls XmlClsLib_static -- \
             -destination "generic/platform=${PLATFORM}" CODE_SIGNING_ALLOWED=NO
 }
+
