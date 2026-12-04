@@ -13,7 +13,17 @@ jobs:
       - name: Checkout XmlCls
         uses: actions/checkout@v4
 
+      - name: Cache OpenSSL for iPadOS
+        id: cache-openssl
+        uses: actions/cache@v4
+        with:
+          path: |
+            /tmp/openssl-ios-device
+            /tmp/openssl-ios-sim
+          key: openssl-3.3.2-ipados-arm64-v1
+
       - name: Build OpenSSL for iPadOS (Device & Simulator)
+        if: steps.cache-openssl.outputs.cache-hit != 'true'
         run: |
           source .github/workflows/include.sh
           build_openssl_ios "3.3.2"
@@ -34,10 +44,10 @@ jobs:
           run_step $LINENO "Prepare public headers" mkdir -p dist/include
           run_step $LINENO "Copy public headers" cp XmlCls.h Error.h dist/include/
 
-          DEV_XMLCLS="build-device/lib/Release/XmlCls.a"
-          SIM_XMLCLS="build-sim/lib/Release/XmlCls.a"
-          DEV_LIB="build-device/lib/Release/XmlClsLib.a"
-          SIM_LIB="build-sim/lib/Release/XmlClsLib.a"
+          DEV_XMLCLS=$(readlink -f build-device/lib/Release/XmlCls.a 2>/dev/null || echo "build-device/lib/Release/libXmlCls.a")
+          SIM_XMLCLS=$(readlink -f build-sim/lib/Release/XmlCls.a 2>/dev/null || echo "build-sim/lib/Release/libXmlCls.a")
+          DEV_LIB=$(readlink -f build-device/lib/Release/XmlClsLib.a 2>/dev/null || echo "build-device/lib/Release/libXmlClsLib.a")
+          SIM_LIB=$(readlink -f build-sim/lib/Release/XmlClsLib.a 2>/dev/null || echo "build-sim/lib/Release/libXmlClsLib.a")
 
           run_step $LINENO "Verify located archives (${DEV_XMLCLS}, ${SIM_XMLCLS}, ${DEV_LIB}, ${SIM_LIB})" \
             test -f "$DEV_XMLCLS" -a -f "$SIM_XMLCLS" -a -f "$DEV_LIB" -a -f "$SIM_LIB"
@@ -58,7 +68,6 @@ jobs:
               -headers dist/include \
               -output dist/XmlClsLib.xcframework
 
-
       - name: Upload Build Log
         if: always()
         uses: actions/upload-artifact@v4
@@ -72,5 +81,5 @@ jobs:
           name: XmlCls-iPadOS
           path: |
             dist/
-            build-device/lib/Release-iphoneos/*.a
-            build-sim/lib/Release-iphonesimulator/*.a
+            build-device/lib/Release/*.a
+            build-sim/lib/Release/*.a
