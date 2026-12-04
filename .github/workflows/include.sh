@@ -30,34 +30,38 @@ function run_step() {
 function build_openssl_ios() {
     local VER="${1:-3.3.2}"
     local TARBALL="openssl-${VER}.tar.gz"
-    local URL
-    printf -v URL 'https://github.com' "$VER" "$TARBALL"
+    local HOST="github.com"
+    local ORG="openssl"
+    local REPO="openssl"
+    local TAG="openssl-${VER}"
+    local URL="https://${HOST}/${ORG}/${REPO}/releases/download/${TAG}/${TARBALL}"
     local SRC_DIR="/tmp/openssl-build"
 
     run_step $LINENO "Create OpenSSL build directory" mkdir -p "$SRC_DIR"
     cd "$SRC_DIR" || exit 1
 
-    run_step $LINENO "Download ${TARBALL}" curl -fSL --retry 3 -o "$TARBALL" "$URL"
-    run_step $LINENO "Extract ${TARBALL}" tar xzf "$TARBALL"
+    run_step $LINENO "Download ${TARBALL} from \"${URL}\"" curl -fSL --retry 3 -o "$TARBALL" "$URL"
+    run_step $LINENO "Extract ${TARBALL} from \"${URL}\"" tar xzf "$TARBALL"
     cd "openssl-${VER}" || exit 1
 
     # 1. Device (arm64 iphoneos)
     export CROSS_TOP="$(xcode-select -p)/Platforms/iPhoneOS.platform/Developer"
     export CROSS_SDK="iPhoneOS.sdk"
-    run_step $LINENO "Configure OpenSSL for iPhoneOS" \
+    run_step $LINENO "Configure OpenSSL (iPhoneOS)" \
         ./Configure ios64-cross no-shared no-tests --prefix=/tmp/openssl-ios-device
-    run_step $LINENO "Compile OpenSSL for iPhoneOS" make -j"$(sysctl -n hw.ncpu)"
-    run_step $LINENO "Install OpenSSL for iPhoneOS" make install_sw
+    run_step $LINENO "Compile OpenSSL (iPhoneOS)" make -j"$(sysctl -n hw.ncpu)"
+    run_step $LINENO "Install OpenSSL (iPhoneOS)" make install_sw
     run_step $LINENO "Clean OpenSSL build tree" make clean
 
     # 2. Simulator (arm64 iphonesimulator)
     export CROSS_TOP="$(xcode-select -p)/Platforms/iPhoneSimulator.platform/Developer"
     export CROSS_SDK="iPhoneSimulator.sdk"
-    run_step $LINENO "Configure OpenSSL for iPhoneSimulator" \
+    run_step $LINENO "Configure OpenSSL (iPhoneSimulator)" \
         ./Configure iossimulator-xcrun no-shared no-tests --prefix=/tmp/openssl-ios-sim
-    run_step $LINENO "Compile OpenSSL for iPhoneSimulator" make -j"$(sysctl -n hw.ncpu)"
-    run_step $LINENO "Install OpenSSL for iPhoneSimulator" make install_sw
+    run_step $LINENO "Compile OpenSSL (iPhoneSimulator)" make -j"$(sysctl -n hw.ncpu)"
+    run_step $LINENO "Install OpenSSL (iPhoneSimulator)" make install_sw
 }
+
 
 #   Configure and build XmlCls static targets for a given iOS platform
 function build_xmlcls_target() {
