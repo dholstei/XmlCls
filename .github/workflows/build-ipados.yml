@@ -63,5 +63,5 @@ jobs:
           if-no-files-found: error
           path: |
             dist/
-            build-device/lib/Release-iphoneos/*.a
-            build-sim/lib/Release-iphonesimulator/*.a
+            build-device/lib/*.a
+            build-sim/lib/*.a
