@@ -44,15 +44,17 @@ jobs:
           run_step $LINENO "Prepare public headers" mkdir -p dist/include
           run_step $LINENO "Copy public headers" cp XmlCls.h Error.h dist/include/
 
-          DEV_XMLCLS=$(readlink -f build-device/lib/Release/XmlCls.a 2>/dev/null || echo "build-device/lib/Release/libXmlCls.a")
-          SIM_XMLCLS=$(readlink -f build-sim/lib/Release/XmlCls.a 2>/dev/null || echo "build-sim/lib/Release/libXmlCls.a")
-          DEV_LIB=$(readlink -f build-device/lib/Release/XmlClsLib.a 2>/dev/null || echo "build-device/lib/Release/libXmlClsLib.a")
-          SIM_LIB=$(readlink -f build-sim/lib/Release/XmlClsLib.a 2>/dev/null || echo "build-sim/lib/Release/libXmlClsLib.a")
+          DEV_XMLCLS=$(find build-device/lib/Release -maxdepth 1 -type f -name "*XmlCls.a" | head -n 1)
+          SIM_XMLCLS=$(find build-sim/lib/Release -maxdepth 1 -type f -name "*XmlCls.a" | head -n 1)
+          DEV_LIB=$(find build-device/lib/Release -maxdepth 1 -type f -name "*XmlClsLib.a" | head -n 1)
+          SIM_LIB=$(find build-sim/lib/Release -maxdepth 1 -type f -name "*XmlClsLib.a" | head -n 1)
 
-          run_step $LINENO "Verify located archives (${DEV_XMLCLS}, ${SIM_XMLCLS}, ${DEV_LIB}, ${SIM_LIB})" \
-            test -f "$DEV_XMLCLS" -a -f "$SIM_XMLCLS" -a -f "$DEV_LIB" -a -f "$SIM_LIB"
+          run_step $LINENO "Verify device XmlCls archive" test -f "$DEV_XMLCLS"
+          run_step $LINENO "Verify simulator XmlCls archive" test -f "$SIM_XMLCLS"
+          run_step $LINENO "Verify device XmlClsLib archive" test -f "$DEV_LIB"
+          run_step $LINENO "Verify simulator XmlClsLib archive" test -f "$SIM_LIB"
 
-          run_step $LINENO "Create XmlCls.xcframework (${DEV_XMLCLS} + ${SIM_XMLCLS})" \
+          run_step $LINENO "Create XmlCls.xcframework" \
             xcodebuild -create-xcframework \
               -library "$DEV_XMLCLS" \
               -headers dist/include \
@@ -60,13 +62,14 @@ jobs:
               -headers dist/include \
               -output dist/XmlCls.xcframework
 
-          run_step $LINENO "Create XmlClsLib.xcframework (${DEV_LIB} + ${SIM_LIB})" \
+          run_step $LINENO "Create XmlClsLib.xcframework" \
             xcodebuild -create-xcframework \
               -library "$DEV_LIB" \
               -headers dist/include \
               -library "$SIM_LIB" \
               -headers dist/include \
               -output dist/XmlClsLib.xcframework
+
 
       - name: Upload Build Log
         if: always()
