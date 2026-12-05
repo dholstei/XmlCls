@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+env:
+  LOG: /tmp/build-ipados.log
+
 jobs:
   build-ipados:
     runs-on: macos-15
@@ -13,7 +16,7 @@ jobs:
       - name: Checkout XmlCls
         uses: actions/checkout@v4
 
-      - name: Cache OpenSSL for iPadOS
+      - name: Restore cached OpenSSL for iPadOS
         id: cache-openssl
         uses: actions/cache@v4
         with:
@@ -22,7 +25,7 @@ jobs:
             /tmp/openssl-ios-sim
           key: openssl-3.3.2-ipados-arm64-v1
 
-      - name: Build OpenSSL for iPadOS (Device & Simulator)
+      - name: Fallback OpenSSL build if cache missing
         if: steps.cache-openssl.outputs.cache-hit != 'true'
         run: |
           source .github/workflows/include.sh
@@ -41,35 +44,7 @@ jobs:
       - name: Package XCFrameworks
         run: |
           source .github/workflows/include.sh
-          run_step $LINENO "Prepare public headers" mkdir -p dist/include
-          run_step $LINENO "Copy public headers" cp XmlCls.h Error.h dist/include/
-
-          DEV_XMLCLS=$(find build-device/lib/Release -maxdepth 1 -type f -name "*XmlCls.a" | head -n 1)
-          SIM_XMLCLS=$(find build-sim/lib/Release -maxdepth 1 -type f -name "*XmlCls.a" | head -n 1)
-          DEV_LIB=$(find build-device/lib/Release -maxdepth 1 -type f -name "*XmlClsLib.a" | head -n 1)
-          SIM_LIB=$(find build-sim/lib/Release -maxdepth 1 -type f -name "*XmlClsLib.a" | head -n 1)
-
-          run_step $LINENO "Verify device XmlCls archive" test -f "$DEV_XMLCLS"
-          run_step $LINENO "Verify simulator XmlCls archive" test -f "$SIM_XMLCLS"
-          run_step $LINENO "Verify device XmlClsLib archive" test -f "$DEV_LIB"
-          run_step $LINENO "Verify simulator XmlClsLib archive" test -f "$SIM_LIB"
-
-          run_step $LINENO "Create XmlCls.xcframework" \
-            xcodebuild -create-xcframework \
-              -library "$DEV_XMLCLS" \
-              -headers dist/include \
-              -library "$SIM_XMLCLS" \
-              -headers dist/include \
-              -output dist/XmlCls.xcframework
-
-          run_step $LINENO "Create XmlClsLib.xcframework" \
-            xcodebuild -create-xcframework \
-              -library "$DEV_LIB" \
-              -headers dist/include \
-              -library "$SIM_LIB" \
-              -headers dist/include \
-              -output dist/XmlClsLib.xcframework
-
+          package_xcframeworks
 
       - name: Upload Build Log
         if: always()
@@ -84,5 +59,5 @@ jobs:
           name: XmlCls-iPadOS
           path: |
             dist/
-            build-device/lib/Release/*.a
-            build-sim/lib/Release/*.a
+            build-device/lib/**/*.a
+            build-sim/lib/**/*.a
