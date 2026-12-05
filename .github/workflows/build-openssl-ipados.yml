@@ -26,7 +26,7 @@ jobs:
           path: |
             /tmp/openssl-ios-device
             /tmp/openssl-ios-sim
-          key: openssl-${{ github.event.inputs.openssl_version || '3.3.2' }}-ipados-arm64-v1
+          key: openssl-${{ github.event.inputs.openssl_version || '3.3.2' }}-ipados-arm64-v2
 
       - name: Compile OpenSSL for iPadOS (Device & Simulator)
         if: steps.cache-openssl.outputs.cache-hit != 'true'
