@@ -1,0 +1,72 @@
+name: Test XmlCls on iPadOS
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  LOG: /tmp/test-ipados.log
+  OPENSSL_VERSION: 3.3.2
+
+jobs:
+  test-ipados:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout XmlCls
+        uses: actions/checkout@v4
+
+      # Same key as build-ipados.yml and build-openssl-ipados.yml
+      - name: Restore cached OpenSSL for iPadOS
+        id: cache-openssl
+        uses: actions/cache@v4
+        with:
+          path: |
+            /tmp/openssl-ios-device
+            /tmp/openssl-ios-sim
+          key: openssl-${{ env.OPENSSL_VERSION }}-ipados-arm64-v2
+
+      - name: Build OpenSSL if cache missing
+        if: steps.cache-openssl.outputs.cache-hit != 'true'
+        run: |
+          source .github/workflows/include.sh
+          build_openssl_ios "$OPENSSL_VERSION"
+
+      # Device: link only (no iPad attached to the runner), to prove all symbols resolve.
+      - name: Build and link test.cpp for iPadOS Device
+        run: |
+          source .github/workflows/include.sh
+          build_xmlcls_target "iOS" "build-device" "/tmp/openssl-ios-device" ON
+          link_xmlcls_test "iOS" "build-device"
+
+      - name: Build and link test.cpp for iPadOS Simulator
+        run: |
+          source .github/workflows/include.sh
+          build_xmlcls_target "iOS Simulator" "build-sim" "/tmp/openssl-ios-sim" ON
+          link_xmlcls_test "iOS Simulator" "build-sim"
+
+      - name: Run test.cpp on iPad Simulator
+        timeout-minutes: 15
+        run: |
+          source .github/workflows/include.sh
+          run_xmlcls_test_sim
+
+      - name: Upload Test Log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-ipados-log
+          path: /tmp/test-ipados.log
+
+      # Keep the test binaries around for inspection when something fails
+      - name: Upload Test Executables
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-ipados-binaries
+          if-no-files-found: ignore
+          path: |
+            build-device/bin/test
+            build-sim/bin/test
