@@ -72,7 +72,7 @@ function run_step() {
 }
 
 #   require_file: Fails loudly if a build product is missing, listing what IS in its
-#   directory so the log shows where Xcode actually put things.
+#   directory so the log shows where the build actually put things.
 #   Args:
 #     $1 - Human-readable description
 #     $2 - Path that must exist as a regular file (symlinks are followed)
@@ -148,7 +148,7 @@ function build_openssl_ios() {
 
 #   build_xmlcls_target: Configures CMake and compiles static XmlCls targets for iOS/iPadOS
 #   Args:
-#     $1 - Xcode destination platform ("iOS" or "iOS Simulator")
+#     $1 - Target platform ("iOS" or "iOS Simulator")
 #     $2 - CMake build output directory (e.g., "build-device" or "build-sim")
 #     $3 - Prefix path to cross-compiled OpenSSL installation
 function build_xmlcls_target() {
@@ -166,16 +166,20 @@ function build_xmlcls_target() {
 
     require_file "OpenSSL libcrypto for ${PLATFORM}" "${OPENSSL_DIR}/lib/libcrypto.a"
 
-    # libxml2 comes from the iOS SDK itself (usr/include/libxml2, libxml2.tbd).
+    # Unix Makefiles, not Xcode: a single-config generator puts archives exactly in
+    # CMAKE_ARCHIVE_OUTPUT_DIRECTORY (build-*/lib). The Xcode generator adds its own
+    # per-config/per-SDK subfolders, which is what broke packaging before.
+    # CMAKE_OSX_SYSROOT=iphoneos|iphonesimulator makes CMake pass -isysroot and the
+    # matching -mios[-simulator]-version-min flag. libxml2 comes from the iOS SDK.
+    run_step "Remove stale ${BUILD_DIR}" rm -rf "$BUILD_DIR"
     run_step "CMake configure (${PLATFORM})" \
-        cmake -S . -B "$BUILD_DIR" -GXcode \
+        cmake -S . -B "$BUILD_DIR" -G "Unix Makefiles" \
+            -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_SYSTEM_NAME=iOS \
             -DCMAKE_FIND_ROOT_PATH="$OPENSSL_DIR" \
             -DCMAKE_OSX_SYSROOT="$SDK" \
             -DCMAKE_OSX_ARCHITECTURES="$IPADOS_ARCH" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET="$IPADOS_MIN" \
-            -DCMAKE_XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY="2" \
-            -DCMAKE_XCODE_ATTRIBUTE_ONLY_ACTIVE_ARCH=NO \
             -DOPENSSL_ROOT_DIR="$OPENSSL_DIR" \
             -DOPENSSL_USE_STATIC_LIBS=TRUE \
             -DOPENSSL_INCLUDE_DIR="${OPENSSL_DIR}/include" \
@@ -183,36 +187,40 @@ function build_xmlcls_target() {
             -DOPENSSL_SSL_LIBRARY="${OPENSSL_DIR}/lib/libssl.a" \
             -DBUILD_TESTING=OFF
 
-    run_step "Xcode build XmlCls & XmlClsLib_static (${PLATFORM})" \
-        cmake --build "$BUILD_DIR" --config Release --target XmlCls XmlClsLib_static -- \
-            -sdk "$SDK" -destination "generic/platform=${PLATFORM}" CODE_SIGNING_ALLOWED=NO
+    run_step "Build XmlCls & XmlClsLib_static (${PLATFORM})" \
+        cmake --build "$BUILD_DIR" --target XmlCls XmlClsLib_static \
+            --parallel "$(sysctl -n hw.ncpu)" --verbose
 }
 
-#   xmlcls_lib_dir: Prints where Xcode puts Release archives for a given build dir/SDK.
-#   CMake's Xcode generator appends $(EFFECTIVE_PLATFORM_NAME) for iOS, so the folder is
-#   lib/Release-iphoneos or lib/Release-iphonesimulator, never plain lib/Release.
+#   xmlcls_lib_dir: Prints where the archives land for a given build dir
+#   (CMAKE_ARCHIVE_OUTPUT_DIRECTORY in CMakeLists.txt).
 #   Args:
 #     $1 - CMake build directory
-#     $2 - SDK name (iphoneos / iphonesimulator)
 function xmlcls_lib_dir() {
-    printf '%s/lib/Release-%s' "$1" "$2"
+    printf '%s/lib' "$1"
 }
 
-#   check_archive: Confirms an archive is arm64 and actually contains the expected object.
+#   check_archive: Confirms an archive is arm64, built for the right Apple platform,
+#   and actually contains the expected object file.
 #   Args:
 #     $1 - Human-readable description
 #     $2 - Archive path
 #     $3 - Object-file name stem expected inside (e.g. XmlCls)
+#     $4 - Mach-O LC_BUILD_VERSION platform number: 2 = iOS device, 7 = iOS Simulator
 function check_archive() {
     local DESC="$1"
     local ARCHIVE="$2"
     local STEM="$3"
+    local PLAT="$4"
 
     require_file "$DESC" "$ARCHIVE"
     run_step "${DESC}: architecture" \
         bash -c 'lipo -info "$1" | tee /dev/stderr | grep -qw arm64' _ "$ARCHIVE"
     run_step "${DESC}: contains ${STEM}.o" \
-        bash -c 'ar -t "$1" | tee /dev/stderr | grep -q "^$2\.o$"' _ "$ARCHIVE" "$STEM"
+        bash -c 'ar -t "$1" | tee /dev/stderr | grep -Eq "^$2(\.cpp)?\.o$"' _ "$ARCHIVE" "$STEM"
+    run_step "${DESC}: platform ${PLAT}" \
+        bash -c 'otool -l "$1" | grep -A3 LC_BUILD_VERSION | tee /dev/stderr | grep -qw "platform $2"' \
+            _ "$ARCHIVE" "$PLAT"
 }
 
 #   package_xcframeworks: Bundles device and simulator static archives into XCFrameworks
@@ -220,8 +228,8 @@ function package_xcframeworks() {
     cd "$GITHUB_WORKSPACE" || exit 1
 
     local DEV_DIR SIM_DIR DEV_XMLCLS SIM_XMLCLS DEV_LIB SIM_LIB
-    DEV_DIR=$(xmlcls_lib_dir build-device iphoneos)
-    SIM_DIR=$(xmlcls_lib_dir build-sim iphonesimulator)
+    DEV_DIR=$(xmlcls_lib_dir build-device)
+    SIM_DIR=$(xmlcls_lib_dir build-sim)
 
     # Use the real archive (libXmlCls.a), not the XmlCls.a POST_BUILD symlink:
     # xcodebuild -create-xcframework copies the file by name and the lib prefix lets
@@ -232,10 +240,10 @@ function package_xcframeworks() {
     DEV_LIB="${DEV_DIR}/XmlClsLib.a"
     SIM_LIB="${SIM_DIR}/XmlClsLib.a"
 
-    check_archive "Device XmlCls archive"       "$DEV_XMLCLS" XmlCls
-    check_archive "Simulator XmlCls archive"    "$SIM_XMLCLS" XmlCls
-    check_archive "Device XmlClsLib archive"    "$DEV_LIB"    XmlClsLib
-    check_archive "Simulator XmlClsLib archive" "$SIM_LIB"    XmlClsLib
+    check_archive "Device XmlCls archive"       "$DEV_XMLCLS" XmlCls    2
+    check_archive "Simulator XmlCls archive"    "$SIM_XMLCLS" XmlCls    7
+    check_archive "Device XmlClsLib archive"    "$DEV_LIB"    XmlClsLib 2
+    check_archive "Simulator XmlClsLib archive" "$SIM_LIB"    XmlClsLib 7
 
     run_step "Remove old dist" rm -rf dist
     run_step "Prepare public headers" mkdir -p dist/include
