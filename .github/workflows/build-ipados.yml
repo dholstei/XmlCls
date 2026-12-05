@@ -7,6 +7,7 @@ on:
 
 env:
   LOG: /tmp/build-ipados.log
+  OPENSSL_VERSION: 3.3.2
 
 jobs:
   build-ipados:
@@ -16,6 +17,8 @@ jobs:
       - name: Checkout XmlCls
         uses: actions/checkout@v4
 
+      # Same key as build-openssl-ipados.yml. v2: arm64 simulator + iOS 16.0 minimum.
+      # On a miss the next step builds OpenSSL and actions/cache saves it at job end.
       - name: Restore cached OpenSSL for iPadOS
         id: cache-openssl
         uses: actions/cache@v4
@@ -23,13 +26,13 @@ jobs:
           path: |
             /tmp/openssl-ios-device
             /tmp/openssl-ios-sim
-          key: openssl-3.3.2-ipados-arm64-v1
+          key: openssl-${{ env.OPENSSL_VERSION }}-ipados-arm64-v2
 
-      - name: Fallback OpenSSL build if cache missing
+      - name: Build OpenSSL if cache missing
         if: steps.cache-openssl.outputs.cache-hit != 'true'
         run: |
           source .github/workflows/include.sh
-          build_openssl_ios "3.3.2"
+          build_openssl_ios "$OPENSSL_VERSION"
 
       - name: Configure and Build XmlCls for iPadOS Device
         run: |
@@ -57,20 +60,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: XmlCls-iPadOS
+          if-no-files-found: error
           path: |
             dist/
-            build-device/lib/**/*.a
-            build-sim/lib/**/*.a
-      - name: Download OpenSSL Artifact
-        uses: dawidd6/action-download-artifact@v6
-        with:
-          workflow: build-openssl-ipados.yml
-          workflow_conclusion: success
-          name: openssl-3.3.2-ipados-arm64
-          path: /tmp
-
-      - name: Unpack OpenSSL Artifact
-        run: |
-          source .github/workflows/include.sh
-          run_step "Extract OpenSSL prefixes" \
-            tar xzf /tmp/openssl-3.3.2-ipados-arm64.tar.gz -C /tmp
+            build-device/lib/Release-iphoneos/*.a
+            build-sim/lib/Release-iphonesimulator/*.a
