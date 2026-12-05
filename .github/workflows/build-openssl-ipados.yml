@@ -1,0 +1,42 @@
+name: Build OpenSSL for iPadOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      openssl_version:
+        description: 'OpenSSL version to build and cache'
+        required: false
+        default: '3.3.2'
+
+env:
+  LOG: /tmp/build-openssl-ipados.log
+
+jobs:
+  build-openssl:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository scripts
+        uses: actions/checkout@v4
+
+      - name: Cache OpenSSL for iPadOS
+        id: cache-openssl
+        uses: actions/cache@v4
+        with:
+          path: |
+            /tmp/openssl-ios-device
+            /tmp/openssl-ios-sim
+          key: openssl-${{ github.event.inputs.openssl_version || '3.3.2' }}-ipados-arm64-v1
+
+      - name: Compile OpenSSL for iPadOS (Device & Simulator)
+        if: steps.cache-openssl.outputs.cache-hit != 'true'
+        run: |
+          source .github/workflows/include.sh
+          build_openssl_ios "${{ github.event.inputs.openssl_version || '3.3.2' }}"
+
+      - name: Upload OpenSSL Build Log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-openssl-ipados-log
+          path: /tmp/build-openssl-ipados.log
