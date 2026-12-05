@@ -141,34 +141,11 @@ function build_xmlcls_target() {
 function package_xcframeworks() {
     cd "$GITHUB_WORKSPACE" || exit 1
 
-    run_step "Prepare public headers" mkdir -p dist/include
-    run_step "Copy public headers" cp XmlCls.h Error.h dist/include/
-
-    # Locate canonical static archives (-type f skips post-build symlinks like XmlCls.a -> libXmlCls.a)
-    local DEV_XMLCLS SIM_XMLCLS DEV_LIB SIM_LIB
-    DEV_XMLCLS=$(find build-device/lib -type f -name "*XmlCls.a" ! -name "*XmlClsLib.a" | head -n 1)
-    SIM_XMLCLS=$(find build-sim/lib -type f -name "*XmlCls.a" ! -name "*XmlClsLib.a" | head -n 1)
-    DEV_LIB=$(find build-device/lib -type f -name "*XmlClsLib.a" | head -n 1)
-    SIM_LIB=$(find build-sim/lib -type f -name "*XmlClsLib.a" | head -n 1)
-
-    run_step "Verify device XmlCls archive" test -f "$DEV_XMLCLS"
-    run_step "Verify simulator XmlCls archive" test -f "$SIM_XMLCLS"
-    run_step "Verify device XmlClsLib archive" test -f "$DEV_LIB"
-    run_step "Verify simulator XmlClsLib archive" test -f "$SIM_LIB"
-
-    run_step "Create XmlCls.xcframework" \
-        xcodebuild -create-xcframework \
-            -library "$DEV_XMLCLS" \
-            -headers dist/include \
-            -library "$SIM_XMLCLS" \
-            -headers dist/include \
-            -output dist/XmlCls.xcframework
-
-    run_step "Create XmlClsLib.xcframework" \
-        xcodebuild -create-xcframework \
-            -library "$DEV_LIB" \
-            -headers dist/include \
-            -library "$SIM_LIB" \
-            -headers dist/include \
-            -output dist/XmlClsLib.xcframework
+    LOGGER "INFO" "--- Inspecting build-device and build-sim directory trees ---"
+    if command -v tree >/dev/null 2>&1; then
+        tree -L 4 build-device build-sim | tee -a "$LOG"
+    else
+        find build-device build-sim -maxdepth 4 | sort | tee -a "$LOG"
+    fi
 }
+
