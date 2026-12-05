@@ -40,3 +40,16 @@ jobs:
         with:
           name: build-openssl-ipados-log
           path: /tmp/build-openssl-ipados.log
+          
+      - name: Package OpenSSL Tarball
+        run: |
+          source .github/workflows/include.sh
+          run_step "Archive OpenSSL prefixes" \
+            tar czf /tmp/openssl-3.3.2-ipados-arm64.tar.gz -C /tmp openssl-ios-device openssl-ios-sim
+
+      - name: Upload OpenSSL Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: openssl-3.3.2-ipados-arm64
+          path: /tmp/openssl-3.3.2-ipados-arm64.tar.gz
+          retention-days: 90
