@@ -61,3 +61,16 @@ jobs:
             dist/
             build-device/lib/**/*.a
             build-sim/lib/**/*.a
+      - name: Download OpenSSL Artifact
+        uses: dawidd6/action-download-artifact@v6
+        with:
+          workflow: build-openssl-ipados.yml
+          workflow_conclusion: success
+          name: openssl-3.3.2-ipados-arm64
+          path: /tmp
+
+      - name: Unpack OpenSSL Artifact
+        run: |
+          source .github/workflows/include.sh
+          run_step "Extract OpenSSL prefixes" \
+            tar xzf /tmp/openssl-3.3.2-ipados-arm64.tar.gz -C /tmp
