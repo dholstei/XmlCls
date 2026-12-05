@@ -151,10 +151,12 @@ function build_openssl_ios() {
 #     $1 - Target platform ("iOS" or "iOS Simulator")
 #     $2 - CMake build output directory (e.g., "build-device" or "build-sim")
 #     $3 - Prefix path to cross-compiled OpenSSL installation
+#     $4 - BUILD_TESTING ON|OFF (default OFF); ON adds the XmlClsTest target (test.cpp)
 function build_xmlcls_target() {
     local PLATFORM="$1"
     local BUILD_DIR="$2"
     local OPENSSL_DIR="$3"
+    local TESTING="${4:-OFF}"
     local SDK="iphoneos"
 
     if [ "$PLATFORM" = "iOS Simulator" ]; then
@@ -185,7 +187,7 @@ function build_xmlcls_target() {
             -DOPENSSL_INCLUDE_DIR="${OPENSSL_DIR}/include" \
             -DOPENSSL_CRYPTO_LIBRARY="${OPENSSL_DIR}/lib/libcrypto.a" \
             -DOPENSSL_SSL_LIBRARY="${OPENSSL_DIR}/lib/libssl.a" \
-            -DBUILD_TESTING=OFF
+            -DBUILD_TESTING="$TESTING"
 
     run_step "Build XmlCls & XmlClsLib_static (${PLATFORM})" \
         cmake --build "$BUILD_DIR" --target XmlCls XmlClsLib_static \
@@ -221,6 +223,65 @@ function check_archive() {
     run_step "${DESC}: platform ${PLAT}" \
         bash -c 'otool -l "$1" | grep -A3 LC_BUILD_VERSION | tee /dev/stderr | grep -qw "platform $2"' \
             _ "$ARCHIVE" "$PLAT"
+}
+
+#   link_xmlcls_test: Builds test.cpp (CMake target XmlClsTest, output bin/test) against
+#   libXmlCls.a, static libcrypto and the SDK's libxml2. Linking a real executable is
+#   what proves every symbol resolves; building the archives alone never checks that.
+#   Args:
+#     $1 - Target platform ("iOS" or "iOS Simulator")
+#     $2 - CMake build directory (configured by build_xmlcls_target with BUILD_TESTING ON)
+function link_xmlcls_test() {
+    local PLATFORM="$1"
+    local BUILD_DIR="$2"
+
+    cd "$GITHUB_WORKSPACE" || exit 1
+    run_step "Link test.cpp (${PLATFORM})" \
+        cmake --build "$BUILD_DIR" --target XmlClsTest --parallel "$(sysctl -n hw.ncpu)" --verbose
+    require_file "test executable (${PLATFORM})" "${BUILD_DIR}/bin/test"
+}
+
+#   boot_ipad_simulator: Boots the newest available iPad simulator and prints its UDID
+#   on stdout (all logging goes to stderr/LOG so the caller can capture the UDID).
+function boot_ipad_simulator() {
+    local UDID
+    UDID=$(xcrun simctl list devices available --json | python3 -c '
+import json, sys
+devs = json.load(sys.stdin)["devices"]
+best = None
+for runtime, lst in devs.items():
+    if ".SimRuntime.iOS-" not in runtime:
+        continue
+    ver = tuple(int(x) for x in runtime.rsplit("iOS-", 1)[1].split("-"))
+    for d in lst:
+        if d.get("isAvailable") and d["name"].startswith("iPad"):
+            if best is None or ver > best[0]:
+                best = (ver, d["udid"], d["name"], runtime)
+if best is None:
+    sys.exit("no available iPad simulator")
+print(best[1])
+print("chosen: %s on %s" % (best[2], best[3]), file=sys.stderr)
+')
+    if [ -z "$UDID" ]; then
+        LOGGER "ERROR" "--- FAILURE: no available iPad simulator found ---" >&2
+        xcrun simctl list devices available 2>&1 | tee -a "$LOG" >&2
+        exit 1
+    fi
+    # -b boots it if needed and waits until it is fully up
+    run_step "Boot iPad simulator ${UDID}" xcrun simctl bootstatus "$UDID" -b >&2
+    printf '%s\n' "$UDID"
+}
+
+#   run_xmlcls_test_sim: Runs the simulator build of test.cpp on a booted iPad simulator.
+#   simctl spawn passes through stdout/stderr and the program's exit code. The full
+#   test output is always written to LOG (VERBOSE=1 for this step only).
+function run_xmlcls_test_sim() {
+    local UDID
+    cd "$GITHUB_WORKSPACE" || exit 1
+    UDID=$(boot_ipad_simulator) || exit 1
+    VERBOSE=1 run_step "Run test.cpp on iPad simulator" \
+        xcrun simctl spawn "$UDID" "${GITHUB_WORKSPACE}/build-sim/bin/test"
+    run_step "Shut down simulator" xcrun simctl shutdown "$UDID"
 }
 
 #   package_xcframeworks: Bundles device and simulator static archives into XCFrameworks
