@@ -11,8 +11,8 @@ VERBOSE="${VERBOSE:-0}"
 function LOGGER() {
     local LEVEL="$1"
     local LINE="$2"
-    read -r LOGMSG
-    echo "[${BASH_SOURCE[1]}:${LINE} $(date -u '+%Y-%m-%dT%H:%M:%SZ')] [${LEVEL}] ${LOGMSG}" | tee -a "$LOG"
+    local LOGMSG="$3"
+    printf '[%s:%s %s] [%s] %s\n' "${BASH_SOURCE[1]}" "$LINE" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$LEVEL" "$LOGMSG" | tee -a "$LOG"
 }
 
 #   Execute a command with concise START/SUCCESS/FAILURE logging.
@@ -23,7 +23,8 @@ function run_step() {
     local TMP_OUT
     TMP_OUT=$(mktemp)
 
-    echo "--- START: ${DESC} ---" | LOGGER "INFO" "$CALLER_LINE"
+    set +e
+    LOGGER "INFO" "$CALLER_LINE" "--- START: ${DESC} | CMD: $* ---"
     if [ "$VERBOSE" = "1" ]; then
         "$@" 2>&1 | tee -a "$LOG"
         local RC=${PIPESTATUS[0]}
@@ -33,18 +34,17 @@ function run_step() {
     fi
 
     if [ "$RC" -eq 0 ]; then
-        echo "--- SUCCESS: ${DESC} ---" | LOGGER "INFO" "$CALLER_LINE"
+        LOGGER "INFO" "$CALLER_LINE" "--- SUCCESS: ${DESC} ---"
         rm -f "$TMP_OUT"
     else
-        echo "--- FAILURE (exit ${RC}): ${DESC} ---" | LOGGER "ERROR" "$CALLER_LINE"
+        LOGGER "ERROR" "$CALLER_LINE" "--- FAILURE (exit ${RC}): ${DESC} | CMD: $* ---"
         if [ "$VERBOSE" != "1" ]; then
-            echo "--- OUTPUT (tail 60 lines): ${DESC} ---" >> "$LOG"
+            printf -- '--- OUTPUT (tail 60 lines): %s ---\n' "$DESC" >> "$LOG"
             tail -n 60 "$TMP_OUT" | tee -a "$LOG"
         fi
         rm -f "$TMP_OUT"
         exit "$RC"
     fi
-
 }
 
 
