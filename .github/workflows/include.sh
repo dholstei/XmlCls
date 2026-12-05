@@ -173,6 +173,8 @@ function build_xmlcls_target() {
     # per-config/per-SDK subfolders, which is what broke packaging before.
     # CMAKE_OSX_SYSROOT=iphoneos|iphonesimulator makes CMake pass -isysroot and the
     # matching -mios[-simulator]-version-min flag. libxml2 comes from the iOS SDK.
+    # CMAKE_MACOSX_BUNDLE=OFF: CMake defaults it ON for iOS, which would turn test.cpp
+    # into bin/test.app; a plain bin/test is what simctl spawn runs. Libraries unaffected.
     run_step "Remove stale ${BUILD_DIR}" rm -rf "$BUILD_DIR"
     run_step "CMake configure (${PLATFORM})" \
         cmake -S . -B "$BUILD_DIR" -G "Unix Makefiles" \
@@ -182,6 +184,7 @@ function build_xmlcls_target() {
             -DCMAKE_OSX_SYSROOT="$SDK" \
             -DCMAKE_OSX_ARCHITECTURES="$IPADOS_ARCH" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET="$IPADOS_MIN" \
+            -DCMAKE_MACOSX_BUNDLE=OFF \
             -DOPENSSL_ROOT_DIR="$OPENSSL_DIR" \
             -DOPENSSL_USE_STATIC_LIBS=TRUE \
             -DOPENSSL_INCLUDE_DIR="${OPENSSL_DIR}/include" \
