@@ -49,11 +49,6 @@ void TakeNodeError(XmlNode& node)
     }
 }
 
-XmlDoc* CDoc(void* owner)
-{
-    return static_cast<XmlDoc*>(owner);
-}
-
 xmlNodePtr CNode(void* node)
 {
     return static_cast<xmlNodePtr>(node);

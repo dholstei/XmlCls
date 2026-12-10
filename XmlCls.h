@@ -258,6 +258,12 @@ private:
     void clear() ;
 };
 
+/** @brief Borrow the XmlDoc wrapper represented by an XmlCls C handle (not an xmlDocPtr). */
+inline XmlDoc* CDoc(void* owner)
+{
+    return static_cast<XmlDoc*>(owner);
+}
+
 struct Child;
 struct Before;
 struct After;

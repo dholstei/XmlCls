@@ -68,6 +68,14 @@ libXmlCls.a:	XmlCls.o Error.o
 		then echo "--- Link $@: Success ---" | $(LOGGER) ;\
 		else echo "--- Link $@: FAILURE! ---" | $(LOGGER) ; exit 1; fi
 
+docker_build:
+	@cd build && if docker build --no-cache-filter build \
+		--build-arg XMLCLS_URL="$$(git remote get-url origin)" \
+		--build-arg BASE64_URL="$$(git -C ../cpp-base64 remote get-url origin)" \
+		-t xmlcls-dev . ;\
+			then echo "--- $@: Success ---" | $(LOGGER) ;\
+			else echo "--- $@: FAILURE! ---" | $(LOGGER) ; exit 1; fi
+
 clean:
 	@if rm -fv *.a *.o *.so test && rm -rf repo/;\
 		then echo "--- $@: Success ---" | $(LOGGER) ;\
