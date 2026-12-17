@@ -109,6 +109,13 @@ class XmlCls:
 
     _lib: ClassVar[CDLL | None] = None
 
+    @classmethod
+    def Version(cls) -> str:
+        """Read the release string from the loaded library."""
+        if cls._lib is None:
+            cls._load_library()
+        return cls._lib.XmlCls_Version().decode("ascii")
+
     def __init__(self, source):
         if XmlCls._lib is None:
             XmlCls._load_library()
@@ -128,6 +135,9 @@ class XmlCls:
     @classmethod
     def _load_library(cls):
         cls._lib = CDLL(str(Path(__file__).resolve().with_name("libXmlCls.so")))
+
+        cls._lib.XmlCls_Version.argtypes = []
+        cls._lib.XmlCls_Version.restype = c_char_p
 
         # Error ownership.
         cls._lib.FreeCError.argtypes = [CErrorPtr]

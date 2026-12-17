@@ -44,8 +44,7 @@
  * than as implementation errors.
  */
 #include "Error.h"
-
-#include "base64.h"
+#include "XmlClsVersion.h"
 
 class XmlJrnl;
 class XmlNode;
@@ -95,6 +94,11 @@ class XmlDoc
 {
 
 public:
+    /** @brief Return the linked library's version without constructing a document.
+     *  @return Borrowed string, valid for the lifetime of the library.
+     */
+    static const char* Version() noexcept;
+
     mutable Error err;                          ///< Last error/status reported by this wrapper.
     xmlXPathContextPtr ctxt = nullptr;  ///< Cached XPath context for this DOM.
     XmlJrnl* JRNL = nullptr;            ///< Optional mutation journal attached to this DOM.

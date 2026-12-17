@@ -59,6 +59,11 @@ xmlNodePtr CNode(void* node)
 
 extern "C" {
 
+const char* XmlCls_Version(void)
+{
+    return XmlDoc::Version();
+}
+
 /* One name/value pair in the C attribute-array interface. */
 typedef struct attr {
     const char* name;

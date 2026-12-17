@@ -13,7 +13,16 @@ if(CMAKE_HOST_WIN32)
     endif()
 endif()
 
-project(XmlCls LANGUAGES C CXX)
+# Share one release value with Make, C++ and C, including source archives.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS XmlClsVersion.h)
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/XmlClsVersion.h" version_line
+     REGEX "^#define XMLCLS_VERSION ")
+string(REGEX MATCH "[0-9]+[.][0-9]+[.][0-9]+" xmlcls_version "${version_line}")
+if(NOT xmlcls_version)
+    message(FATAL_ERROR "Cannot read XMLCLS_VERSION from XmlClsVersion.h")
+endif()
+project(XmlCls VERSION ${xmlcls_version} LANGUAGES C CXX)
+message(STATUS "XmlCls ${PROJECT_VERSION}")
 
 set(LIBXML2_BUILD_DIR "" CACHE PATH "Existing MSVC/Ninja libxml2 build directory")
 if(WIN32 AND "${LIBXML2_BUILD_DIR}" STREQUAL "")
@@ -162,10 +171,14 @@ install(TARGETS XmlCls XmlClsLib
         ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
         LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
-install(FILES XmlCls.h Error.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(FILES XmlCls.h Error.h XmlClsVersion.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(XmlClsVersionTest test_version.c)
+    target_link_libraries(XmlClsVersionTest PRIVATE XmlClsLib)
+    add_test(NAME XmlCls.version COMMAND XmlClsVersionTest)
+
     add_executable(XmlClsTest test.cpp)
     target_link_libraries(XmlClsTest PRIVATE XmlCls)
     set_target_properties(XmlClsTest PROPERTIES OUTPUT_NAME test)

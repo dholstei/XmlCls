@@ -311,7 +311,7 @@ function package_xcframeworks() {
 
     run_step "Remove old dist" rm -rf dist
     run_step "Prepare public headers" mkdir -p dist/include
-    run_step "Copy public headers" cp XmlCls.h Error.h dist/include/
+    run_step "Copy public headers" cp XmlCls.h Error.h XmlClsVersion.h dist/include/
 
     run_step "Create XmlCls.xcframework" \
         xcodebuild -create-xcframework \

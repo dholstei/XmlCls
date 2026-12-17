@@ -12,6 +12,31 @@ Key characteristics:
 
 The design aligns well with systems that require deterministic behavior, auditability, and predictable error handling.
 
+## Release identity
+
+The first annotated release tag is `1.0.0`. Earlier development revisions have no release tags.
+Use `git rev-parse '1.0.0^{commit}'` to resolve the tag to a commit.
+
+`XmlClsVersion.h` defines `XMLCLS_VERSION` for Make and CMake builds, including
+source archives without Git metadata. The installed headers report the build-time
+version. Query the linked implementation without opening an XML document.
+
+| Caller | Include or import | Version query |
+|---|---|---|
+| C++ | `#include "XmlCls.h"` | `XmlDoc::Version()` |
+| C | `#include "XmlClsVersion.h"` | `XmlCls_Version()` |
+| Python | `from XmlCls import XmlCls` | `XmlCls.Version()` |
+
+C and C++ return a borrowed string valid while the library remains loaded.
+Python decodes that result. Keep the Python adapter and shared library together.
+
+On Linux, `make version` compares the header with the shared library and reports
+the current checkout commit when available. The checkout commit describes the
+source directory. The version string itself contains no Git metadata.
+Use `make -B -j2 check` before tagging a release. The tests require an exact
+header and library match for this build. Downstream projects choose their own
+supported version ranges.
+
 ## Files
 - **XmlCls.h** – Public C++ API declarations: classes, methods, and inline helpers.
 - **XmlCls.cpp** – Parsing, XPath evaluation, mutation, journaling, and undo implementations.
@@ -48,7 +73,7 @@ The build produces two libraries:
 | `libXmlCls.so` | `extern "C"` facade plus all of `XmlCls.a` (C ABI and C++ API) | `XmlCls.py` via `CDLL()`; C and C++ programs via `-lXmlCls` |
 
 `XmlCls.a` has no `lib` prefix, so `-lXmlCls` always selects `libXmlCls.so`.
-`XmlCls.h` includes only libxml2 and `Error.h`; base64 is private to the library.
+Install `XmlCls.h`, `Error.h` and `XmlClsVersion.h` together. The library keeps base64 private.
 
 ### Make (Linux)
 

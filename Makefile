@@ -6,6 +6,9 @@
 #	libXmlCls.so  - C ABI facade (XmlClsLib.o) + all of XmlCls.a; loaded by XmlCls.py via CDLL()
 #	                and linkable by C/C++ consumers with "-L<dir> -lXmlCls"
 #
+#	make version  - compare the source headers with the local shared library
+#	make check    - run the C version check and the C++ suite
+#
 #	make install [PREFIX=/usr/local] [LIBDIR=$(PREFIX)/lib] [INCLUDEDIR=$(PREFIX)/include] [DESTDIR=]
 #	make uninstall (same variables)
 #
@@ -43,7 +46,7 @@ LDCONFIG?=ldconfig
 
 XMLCLS_STATIC := XmlCls.a
 XMLCLS_SHARED := libXmlCls.so
-XMLCLS_HEADERS := XmlCls.h Error.h
+XMLCLS_HEADERS := XmlCls.h Error.h XmlClsVersion.h
 
 all: $(XMLCLS_STATIC) $(XMLCLS_SHARED) test
 
@@ -60,7 +63,9 @@ $(XMLCLS_SHARED): XmlClsLib.o $(XMLCLS_STATIC)
 		then echo "--- Build \"$@\": Success ---" | $(LOGGER) ;\
 		else echo "--- Build \"$@\": FAILURE! ---" | $(LOGGER) ; exit 1; fi
 
-XmlClsLib.o: XmlClsLib.cpp XmlCls.h Error.h
+XmlCls.o: $(XMLCLS_HEADERS) $(BASE64_DIR)/base64.h
+
+XmlClsLib.o: XmlClsLib.cpp $(XMLCLS_HEADERS)
 	@if $(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INCLUDES) -c $< -o $@;\
 		then echo "--- Build \"$@\": Success ---" | $(LOGGER) ;\
 		else echo "--- Build \"$@\": FAILURE! ---" | $(LOGGER) ; exit 1; fi
@@ -71,7 +76,7 @@ base64.o: $(BASE64_DIR)/base64.cpp $(BASE64_DIR)/base64.h
 		else echo "--- Compile $<: FAILURE! ---" | $(LOGGER) ; exit 1; fi
 
 #	Test links the way consumers do: -lXmlCls.  rpath $ORIGIN finds libXmlCls.so next to ./test.
-test: test.cpp $(XMLCLS_SHARED)
+test: test.cpp $(XMLCLS_SHARED) $(XMLCLS_HEADERS) $(BASE64_DIR)/base64.h
 	@if $(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $< -L. -lXmlCls -Wl,-rpath,'$$ORIGIN' $(LDFLAGS) $(LDLIBS);\
 		then echo "--- Build \"$@\": Success ---" | $(LOGGER) ;\
 		else echo "--- Build \"$@\": FAILURE! ---" | $(LOGGER) ; exit 1; fi
@@ -111,9 +116,24 @@ uninstall:
 		then echo "--- $@: $(LDCONFIG): Success ---" | $(LOGGER) ;\
 		else echo "--- $@: $(LDCONFIG): FAILURE! ---" | $(LOGGER) ; exit 1; fi
 
+# Check the actual shared library from a plain C client.
+test_version: test_version.c XmlClsVersion.h $(XMLCLS_SHARED)
+	@if $(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $< -L. -lXmlCls -Wl,-rpath,'$$ORIGIN' $(LDFLAGS);\
+		then echo "--- Link C version check $@: Success ---" | $(LOGGER) ;\
+		else echo "--- Link C version check $@: FAILURE! ---" | $(LOGGER) ; exit 1; fi
+
+version: test_version
+	@./test_version
+	@if test -e .git && revision=$$(git rev-parse --verify HEAD 2>/dev/null); then \
+		echo "XmlCls checkout HEAD $$revision" | $(LOGGER); \
+	else echo "XmlCls checkout HEAD unavailable" | $(LOGGER); fi
+
+check: test version
+	@./test
+
 clean:
-	@if rm -fv *.a *.o *.so test;\
+	@if rm -fv *.a *.o *.so test test_version;\
 		then echo "--- $@: Success ---" | $(LOGGER) ;\
 		else echo "--- $@: FAILURE! ---" | $(LOGGER) ; exit 1; fi
 
-.PHONY: all install uninstall clean
+.PHONY: all install uninstall clean version check

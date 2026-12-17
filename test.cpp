@@ -19,6 +19,7 @@
  */
 
 #include "XmlCls.h"
+#include "base64.h"
 
 #include <cstdlib>
 #include <cstdio>
@@ -2237,6 +2238,7 @@ void test_templated_add_with_journal()
 
 int main()
 {
+    CHECK(std::string(XmlDoc::Version()) == XMLCLS_VERSION);
     xmlInitParser();
 
     test_document_xpath();

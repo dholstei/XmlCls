@@ -40,6 +40,11 @@
         }                                                                 \
     } while (0)
 
+const char* XmlDoc::Version() noexcept
+{
+    return XMLCLS_VERSION;
+}
+
 Error SetXmlError(const std::string& context) {
     Error err;
     const xmlError* xerr = xmlGetLastError();
