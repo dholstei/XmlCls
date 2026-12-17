@@ -133,23 +133,36 @@ target_include_directories(XmlClsObjects PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "$
 target_link_libraries(XmlClsObjects PUBLIC LibXml2::LibXml2 OpenSSL::Crypto)
 target_compile_features(XmlClsObjects PUBLIC cxx_std_17)
 
+# Library names (non-Windows), matching the Makefile:
+#   XmlCls           -> XmlCls.a         static C++ library (no "lib" prefix: link by path or -l:XmlCls.a)
+#   XmlClsLib        -> libXmlCls.so     C ABI facade + C++ API; XmlCls.py loads it, consumers use -lXmlCls
+#                       (libXmlCls.dylib on macOS)
+#   XmlClsLib_static -> libXmlCls.a      static form of the same (iOS has no shared libraries)
+# Windows keeps XmlCls.lib / XmlClsLib.dll / XmlClsLib_static.lib, because a shared XmlCls.dll's import
+# library would collide with the static XmlCls.lib.
 add_library(XmlCls STATIC)
 target_link_libraries(XmlCls PUBLIC XmlClsObjects)
 
 add_library(XmlClsLib SHARED XmlClsLib.cpp)
 target_link_libraries(XmlClsLib PRIVATE XmlClsObjects)
-set_target_properties(XmlClsLib PROPERTIES PREFIX "" WINDOWS_EXPORT_ALL_SYMBOLS ON)
+set_target_properties(XmlClsLib PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
 
 add_library(XmlClsLib_static STATIC XmlClsLib.cpp)
 target_link_libraries(XmlClsLib_static PUBLIC XmlClsObjects)
-if(NOT WIN32)
-    # Match the Makefile's XmlCls.a alias and the Docker build's XmlClsLib.a.
-    set_target_properties(XmlClsLib_static PROPERTIES PREFIX "" OUTPUT_NAME XmlClsLib)
-    add_custom_command(TARGET XmlCls POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E create_symlink "$<TARGET_FILE_NAME:XmlCls>"
-                "$<TARGET_FILE_DIR:XmlCls>/XmlCls.a"
-        VERBATIM)
+if(WIN32)
+    set_target_properties(XmlClsLib PROPERTIES PREFIX "")
+else()
+    set_target_properties(XmlCls PROPERTIES PREFIX "")
+    set_target_properties(XmlClsLib XmlClsLib_static PROPERTIES OUTPUT_NAME XmlCls)
 endif()
+
+# cmake --install <build> [--prefix /usr/local]: same layout as "make install".
+include(GNUInstallDirs)
+install(TARGETS XmlCls XmlClsLib
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(FILES XmlCls.h Error.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 
 include(CTest)
 if(BUILD_TESTING)

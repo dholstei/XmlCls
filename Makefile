@@ -1,6 +1,13 @@
-# 
+#
 #	XmlCls - XML classes
 #	Programmer: Danny Holstein
+#
+#	XmlCls.a      - static C++ library (XmlCls.o, Error.o, base64.o)
+#	libXmlCls.so  - C ABI facade (XmlClsLib.o) + all of XmlCls.a; loaded by XmlCls.py via CDLL()
+#	                and linkable by C/C++ consumers with "-L<dir> -lXmlCls"
+#
+#	make install [PREFIX=/usr/local] [LIBDIR=$(PREFIX)/lib] [INCLUDEDIR=$(PREFIX)/include] [DESTDIR=]
+#	make uninstall (same variables)
 #
 LOG?=Install.log	#	Use Linux "logger" command to send logging info to this file
 ifeq (null,$(shell if ls -l /dev/log  2>/dev/null > /dev/null ; then echo system; else echo null; fi))
@@ -19,27 +26,37 @@ else
 endif
 CXXFLAGS=$(DEBUG) -std=c++17 -fpermissive -Wno-write-strings -fPIC
 
+BASE64_DIR?=../cpp-base64
+
 INCLUDES:=-I/usr/include/libxml2
 INCLUDES:=$(INCLUDES) -I/usr/include
-INCLUDES:=$(INCLUDES) -I./ -I../XmlCls -I../cpp-base64
+INCLUDES:=$(INCLUDES) -I./ -I$(BASE64_DIR)
 LDFLAGS=$(DEBUG)
-LDLIBS:=-lcrypto -lBase64 -lxml2
-# ifeq ($(STATIC),)
-# else
-# endif
+LDLIBS:=-lcrypto -lxml2
 
-ifeq ($(DEBUG),)
-	BINDIR:=release
-else
-	BINDIR:=debug
-endif
+#	Install locations (GNU conventions; DESTDIR is for staged/package installs)
+PREFIX?=/usr/local
+LIBDIR?=$(PREFIX)/lib
+INCLUDEDIR?=$(PREFIX)/include
+INSTALL?=install
+LDCONFIG?=ldconfig
 
-XMLCLS_LIB := XmlClsLib.so
+XMLCLS_STATIC := XmlCls.a
+XMLCLS_SHARED := libXmlCls.so
+XMLCLS_HEADERS := XmlCls.h Error.h
 
-all: libXmlCls.a $(XMLCLS_LIB) test
+all: $(XMLCLS_STATIC) $(XMLCLS_SHARED) test
 
-$(XMLCLS_LIB): XmlClsLib.o XmlCls.o Error.o
-	@if $(CXX) -shared -o $@ $^ -L../cpp-base64  $(LDLIBS);\
+#	Static C++ library.  No "lib" prefix, so link it by path (or -l:XmlCls.a), never by -lXmlCls.
+#	base64 is folded in (as CMake does), so consumers need only -lxml2 (and -lcrypto).
+$(XMLCLS_STATIC): XmlCls.o Error.o base64.o
+	@if rm -f $@ && ar rcs $@ $^;\
+		then echo "--- Build $@: Success ---" | $(LOGGER) ;\
+		else echo "--- Build $@: FAILURE! ---" | $(LOGGER) ; exit 1; fi
+
+#	Shared library: C ABI facade plus the whole static library, so the C++ API is exported too.
+$(XMLCLS_SHARED): XmlClsLib.o $(XMLCLS_STATIC)
+	@if $(CXX) -shared -Wl,-soname,$@ -o $@ XmlClsLib.o -Wl,--whole-archive $(XMLCLS_STATIC) -Wl,--no-whole-archive $(LDFLAGS) $(LDLIBS);\
 		then echo "--- Build \"$@\": Success ---" | $(LOGGER) ;\
 		else echo "--- Build \"$@\": FAILURE! ---" | $(LOGGER) ; exit 1; fi
 
@@ -48,35 +65,55 @@ XmlClsLib.o: XmlClsLib.cpp XmlCls.h Error.h
 		then echo "--- Build \"$@\": Success ---" | $(LOGGER) ;\
 		else echo "--- Build \"$@\": FAILURE! ---" | $(LOGGER) ; exit 1; fi
 
-test: test.cpp libXmlCls.a
-	@if $(CXX) $(CXXFLAGS) $(INCLUDES) -o $@  $^ $(LDFLAGS) -L../cpp-base64 $(LDLIBS) -lxml2;\
-		then echo "--- Build \"test\": Success ---" | $(LOGGER) ;\
-		else echo "--- Build \"test\": FAILURE! ---" | $(LOGGER) ; exit 1; fi
+base64.o: $(BASE64_DIR)/base64.cpp $(BASE64_DIR)/base64.h
+	@if $(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@;\
+		then echo "--- Compile $<: Success ---" | $(LOGGER) ;\
+		else echo "--- Compile $<: FAILURE! ---" | $(LOGGER) ; exit 1; fi
 
-OBJECTS=
+#	Test links the way consumers do: -lXmlCls.  rpath $ORIGIN finds libXmlCls.so next to ./test.
+test: test.cpp $(XMLCLS_SHARED)
+	@if $(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $< -L. -lXmlCls -Wl,-rpath,'$$ORIGIN' $(LDFLAGS) $(LDLIBS);\
+		then echo "--- Build \"$@\": Success ---" | $(LOGGER) ;\
+		else echo "--- Build \"$@\": FAILURE! ---" | $(LOGGER) ; exit 1; fi
 
 %.o:	%.cpp %.h
 	@if $(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@;\
 		then echo "--- Compile $< $*.h: Success ---" | $(LOGGER) ;\
 		else echo "--- Compile $< $*.h: FAILURE! ---" | $(LOGGER) ; exit 1; fi
 
-libXmlCls.a:	XmlCls.o Error.o
-	@if ar rcs $@ $^ && ranlib $@;\
-		then echo "--- Build $@: Success ---" | $(LOGGER) ;\
-		else echo "--- Build $@: FAILURE! ---" | $(LOGGER) ; exit 1; fi
-	@if ln -sf $@ XmlCls.a;\
-		then echo "--- Link $@: Success ---" | $(LOGGER) ;\
-		else echo "--- Link $@: FAILURE! ---" | $(LOGGER) ; exit 1; fi
+#	ldconfig refreshes the loader cache for a live root install; skipped for DESTDIR (staged) or non-root installs.
+install: $(XMLCLS_STATIC) $(XMLCLS_SHARED)
+	@if $(INSTALL) -d "$(DESTDIR)$(LIBDIR)" "$(DESTDIR)$(INCLUDEDIR)";\
+		then echo "--- $@: directories $(DESTDIR)$(LIBDIR) $(DESTDIR)$(INCLUDEDIR): Success ---" | $(LOGGER) ;\
+		else echo "--- $@: directories $(DESTDIR)$(LIBDIR) $(DESTDIR)$(INCLUDEDIR): FAILURE! ---" | $(LOGGER) ; exit 1; fi
+	@if $(INSTALL) -m 644 $(XMLCLS_STATIC) "$(DESTDIR)$(LIBDIR)/";\
+		then echo "--- $@: $(DESTDIR)$(LIBDIR)/$(XMLCLS_STATIC): Success ---" | $(LOGGER) ;\
+		else echo "--- $@: $(DESTDIR)$(LIBDIR)/$(XMLCLS_STATIC): FAILURE! ---" | $(LOGGER) ; exit 1; fi
+	@if $(INSTALL) -m 755 $(XMLCLS_SHARED) "$(DESTDIR)$(LIBDIR)/";\
+		then echo "--- $@: $(DESTDIR)$(LIBDIR)/$(XMLCLS_SHARED): Success ---" | $(LOGGER) ;\
+		else echo "--- $@: $(DESTDIR)$(LIBDIR)/$(XMLCLS_SHARED): FAILURE! ---" | $(LOGGER) ; exit 1; fi
+	@if $(INSTALL) -m 644 $(XMLCLS_HEADERS) "$(DESTDIR)$(INCLUDEDIR)/";\
+		then echo "--- $@: headers $(XMLCLS_HEADERS) -> $(DESTDIR)$(INCLUDEDIR): Success ---" | $(LOGGER) ;\
+		else echo "--- $@: headers $(XMLCLS_HEADERS) -> $(DESTDIR)$(INCLUDEDIR): FAILURE! ---" | $(LOGGER) ; exit 1; fi
+	@if [ -n "$(DESTDIR)" ]; then echo "--- $@: DESTDIR set, $(LDCONFIG) skipped ---" | $(LOGGER) ;\
+		elif [ "`id -u`" != 0 ]; then echo "--- $@: not root, $(LDCONFIG) skipped ---" | $(LOGGER) ;\
+		elif $(LDCONFIG);\
+		then echo "--- $@: $(LDCONFIG): Success ---" | $(LOGGER) ;\
+		else echo "--- $@: $(LDCONFIG): FAILURE! ---" | $(LOGGER) ; exit 1; fi
 
-docker_build:
-	@cd build && if docker build --no-cache-filter build \
-		--build-arg XMLCLS_URL="$$(git remote get-url origin)" \
-		--build-arg BASE64_URL="$$(git -C ../cpp-base64 remote get-url origin)" \
-		-t xmlcls-dev . ;\
-			then echo "--- $@: Success ---" | $(LOGGER) ;\
-			else echo "--- $@: FAILURE! ---" | $(LOGGER) ; exit 1; fi
-
-clean:
-	@if rm -fv *.a *.o *.so test && rm -rf repo/;\
+uninstall:
+	@if rm -fv "$(DESTDIR)$(LIBDIR)/$(XMLCLS_STATIC)" "$(DESTDIR)$(LIBDIR)/$(XMLCLS_SHARED)" $(addprefix "$(DESTDIR)$(INCLUDEDIR)/,$(addsuffix ",$(XMLCLS_HEADERS)));\
 		then echo "--- $@: Success ---" | $(LOGGER) ;\
 		else echo "--- $@: FAILURE! ---" | $(LOGGER) ; exit 1; fi
+	@if [ -n "$(DESTDIR)" ]; then echo "--- $@: DESTDIR set, $(LDCONFIG) skipped ---" | $(LOGGER) ;\
+		elif [ "`id -u`" != 0 ]; then echo "--- $@: not root, $(LDCONFIG) skipped ---" | $(LOGGER) ;\
+		elif $(LDCONFIG);\
+		then echo "--- $@: $(LDCONFIG): Success ---" | $(LOGGER) ;\
+		else echo "--- $@: $(LDCONFIG): FAILURE! ---" | $(LOGGER) ; exit 1; fi
+
+clean:
+	@if rm -fv *.a *.o *.so test;\
+		then echo "--- $@: Success ---" | $(LOGGER) ;\
+		else echo "--- $@: FAILURE! ---" | $(LOGGER) ; exit 1; fi
+
+.PHONY: all install uninstall clean

@@ -16,7 +16,7 @@ The design aligns well with systems that require deterministic behavior, auditab
 - **XmlCls.h** – Public C++ API declarations: classes, methods, and inline helpers.
 - **XmlCls.cpp** – Parsing, XPath evaluation, mutation, journaling, and undo implementations.
 - **XmlClsLib.cpp** – Language-neutral `extern "C"` facade over the C++ `XmlDoc`, `XmlNode`, and `XmlJrnl` APIs.
-- **XmlCls.py** – Lightweight Python/`ctypes` interface over `XmlClsLib.so`, preserving the C++ document, node, XPath, mutation, journal, and error semantics.
+- **XmlCls.py** – Lightweight Python/`ctypes` interface over `libXmlCls.so`, preserving the C++ document, node, XPath, mutation, journal, and error semantics.
 - **XmlClsEdit.py** – Lightweight PyQt6 tree editor built on the Python interface, including XPath result navigation.
 
 ## Dependencies
@@ -36,6 +36,60 @@ PyQt6 may be installed into the active Python environment with:
 
 ```bash
 python3 -m pip install PyQt6
+```
+
+## Building and Installing
+
+The build produces two libraries:
+
+| File | Contents | Used by |
+|---|---|---|
+| `XmlCls.a` | Static C++ library (`XmlCls`, `Error`, base64) | C++ programs that link statically: pass the path, or `-l:XmlCls.a` |
+| `libXmlCls.so` | `extern "C"` facade plus all of `XmlCls.a` (C ABI and C++ API) | `XmlCls.py` via `CDLL()`; C and C++ programs via `-lXmlCls` |
+
+`XmlCls.a` has no `lib` prefix, so `-lXmlCls` always selects `libXmlCls.so`.
+`XmlCls.h` includes only libxml2 and `Error.h`; base64 is private to the library.
+
+### Make (Linux)
+
+The Makefile expects the cpp-base64 sources (`base64.cpp`, `base64.h`) in
+`../cpp-base64`; override with `BASE64_DIR=...`.
+
+```bash
+make                    # XmlCls.a, libXmlCls.so, and ./test (linked with -lXmlCls)
+./test
+sudo make install       # /usr/local/lib and /usr/local/include, then ldconfig
+sudo make uninstall
+```
+
+`install` and `uninstall` follow the GNU conventions: `PREFIX` (default
+`/usr/local`), `LIBDIR` (default `$(PREFIX)/lib`), `INCLUDEDIR` (default
+`$(PREFIX)/include`), and `DESTDIR` for staged or package installs. `ldconfig` is
+run only for a live install as root; it is skipped when `DESTDIR` is set or when
+installing as an ordinary user (for example `make install PREFIX=$HOME/.local`).
+
+After installation:
+
+```bash
+g++ -std=c++17 $(pkg-config --cflags libxml-2.0) app.cpp -lXmlCls -lxml2          # shared
+g++ -std=c++17 $(pkg-config --cflags libxml-2.0) app.cpp -l:XmlCls.a -lxml2       # static
+```
+
+A program linked against a `libXmlCls.so` outside the loader's search path needs
+an rpath (`-Wl,-rpath,<dir>`) or `LD_LIBRARY_PATH` at run time.
+
+### CMake
+
+CMake builds the same names on Linux and macOS (`libXmlCls.dylib` on macOS), plus
+`libXmlCls.a`, a static form of the C-ABI library used for iOS/iPadOS where
+shared libraries are not available. On Windows the names are `XmlCls.lib`,
+`XmlClsLib.dll`, and `XmlClsLib_static.lib`, since a `XmlCls.dll` import library
+would collide with the static `XmlCls.lib`.
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+cmake --install build            # default prefix /usr/local; override with --prefix
 ```
 
 ## Core Concepts
@@ -97,7 +151,7 @@ modified.
 
 A lightweight Python interface is provided for applications and scripting environments that need the core `XmlCls` navigation model without duplicating the C++ implementation.
 
-The Python layer uses `ctypes` only as the ABI bridge into `XmlClsLib.so`; it does not independently implement parsing, XPath, mutation, or journaling with libxml2. `XmlCls` represents the C++ `XmlDoc` and `XmlNode` remains a lightweight wrapper around an `xmlNodePtr`. Document and node-relative XPath therefore use the same canonical C++ implementation and error semantics as native callers.
+The Python layer uses `ctypes` only as the ABI bridge into `libXmlCls.so`; it does not independently implement parsing, XPath, mutation, or journaling with libxml2. `XmlCls` represents the C++ `XmlDoc` and `XmlNode` remains a lightweight wrapper around an `xmlNodePtr`. Document and node-relative XPath therefore use the same canonical C++ implementation and error semantics as native callers.
 
 Supported typed XPath results currently include:
 
@@ -142,10 +196,10 @@ The serialized XML uses libxml2's serialization conventions. In the example abov
 
 As in the C++ interface, routine XML and XPath errors are reported through an `Error` object rather than exceptions. Exceptions are reserved for programming/API-contract errors that require programmer intervention.
 
-### `XmlClsLib.so`
+### `libXmlCls.so`
 
 The C++ API is exposed through a language-neutral `extern "C"` facade in
-`XmlClsLib.so`. The facade is intentionally an ABI adapter rather than a second
+`libXmlCls.so`. The facade is intentionally an ABI adapter rather than a second
 XML implementation: parsing, XPath evaluation, node mutation, journaling, and
 path generation delegate to the corresponding `XmlDoc`, `XmlNode`, or
 `XmlJrnl` methods.
@@ -228,7 +282,7 @@ XmlDoc / XmlNode / XmlJrnl
         ↓
       Error
         ↓
- XmlClsLib.so thread-local Error
+ libXmlCls.so thread-local Error
         ↓
    allocated CError
         ↓
@@ -246,7 +300,7 @@ adapter propagates the retrieved error to its owning document.
 
 Strings returned by the C facade are borrowed thread-local strings and must be
 copied by callers that need to retain them across subsequent interface calls.
-All object code linked into `XmlClsLib.so`, including objects extracted from
+All object code linked into `libXmlCls.so`, including objects extracted from
 static libraries, must be compiled as position-independent code (`-fPIC`).
 
 ### `XmlClsEdit.py`

@@ -103,7 +103,7 @@ class XmlCls:
     Python adapter for the XmlCls C ABI.
 
     All XML parsing, XPath evaluation, error generation, mutation, and
-    journaling are performed by XmlClsLib.so.  Python owns only the C++
+    journaling are performed by libXmlCls.so.  Python owns only the C++
     XmlDoc handle returned by the C interface.
     """
 
@@ -127,7 +127,7 @@ class XmlCls:
 
     @classmethod
     def _load_library(cls):
-        cls._lib = CDLL(str(Path(__file__).resolve().with_name("XmlClsLib.so")))
+        cls._lib = CDLL(str(Path(__file__).resolve().with_name("libXmlCls.so")))
 
         # Error ownership.
         cls._lib.FreeCError.argtypes = [CErrorPtr]
