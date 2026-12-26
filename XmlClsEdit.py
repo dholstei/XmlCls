@@ -6,7 +6,7 @@ import traceback
 from ctypes import c_char_p, c_void_p
 from pathlib import Path
 
-from PyQt6.QtCore import QByteArray, QFileSystemWatcher, QMimeData, QTimer, Qt
+from PyQt6.QtCore import QByteArray, QEvent, QFileSystemWatcher, QMimeData, QTimer, Qt
 from PyQt6.QtGui import QAction, QKeySequence
 from PyQt6.QtWidgets import (
     QAbstractItemView, QApplication, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout,
@@ -186,6 +186,7 @@ class XmlClsEditor(QMainWindow):
 
     def __init__(self, filename: str | None = None):
         super().__init__()
+        self.setAcceptDrops(True)
         self.dom: XmlCls | None = None
         self.filename: str | None = None
         self.dirty = False
@@ -205,6 +206,7 @@ class XmlClsEditor(QMainWindow):
         self.path_edit = QLineEdit(self)
         self.path_edit.setPlaceholderText("XPath node query")
         self.path_edit.textEdited.connect(self._query_edited)
+        self.path_edit.installEventFilter(self)
 
         self.query_position = QLabel("", self)
         self.query_position.setMinimumWidth(45)
@@ -399,6 +401,51 @@ class XmlClsEditor(QMainWindow):
         filename, _ = QFileDialog.getOpenFileName(self, "Open XML", "", "XML files (*.xml);;All files (*)")
         if filename:
             self.open_file(filename)
+
+    @staticmethod
+    def _dropped_filename(event) -> str | None:
+        urls = event.mimeData().urls()
+        if len(urls) != 1 or not urls[0].isLocalFile():
+            return None
+        if not event.possibleActions() & Qt.DropAction.CopyAction:
+            return None
+        filename = urls[0].toLocalFile()
+        try:
+            return filename if Path(filename).is_file() else None
+        except OSError:
+            return None
+
+    def dragEnterEvent(self, event):
+        if self._dropped_filename(event):
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event):
+        self.dragEnterEvent(event)
+
+    def dropEvent(self, event):
+        filename = self._dropped_filename(event)
+        if filename and self._confirm_discard():
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+            self.open_file(filename)
+        else:
+            event.ignore()
+
+    def eventFilter(self, watched, event):
+        # Open dropped files over the XPath field, too, without inserting URLs.
+        # Leave ordinary text drops to QLineEdit.
+        if watched is self.path_edit and event.type() in (
+            QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop,
+        ) and event.mimeData().hasUrls():
+            if event.type() == QEvent.Type.Drop:
+                self.dropEvent(event)
+            else:
+                self.dragEnterEvent(event)
+            return True
+        return super().eventFilter(watched, event)
 
     def open_file(self, filename: str):
         self.cancel_cut()
